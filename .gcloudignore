@@ -1,7 +1,7 @@
 **
 !.dockerignore
-!Dockerfile.web
-!cloudbuild.web.yaml
+!Dockerfile
+!cloudbuild.yaml
 !package.json
 !yarn.lock
 !app.json

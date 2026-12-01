@@ -1,0 +1,84 @@
+name: Trigger Cloud Build
+
+on:
+  workflow_run:
+    workflows: ["Compile Check"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serialize new releases and refreshes of the same service.
+concurrency:
+  group: trader-cloud-run
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'agm-datalake' }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  AR_REPOSITORY: ${{ vars.AR_REPOSITORY || 'cloud-run-source-deploy' }}
+  CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'agm-trader-pwa' }}
+  BUILD_SERVICE_ACCOUNT: ${{ vars.GCP_BUILD_SERVICE_ACCOUNT }}
+  WEB_SERVICE_ACCOUNT: ${{ vars.GCP_WEB_SERVICE_ACCOUNT }}
+  TRADER_API_BASE_URL: ${{ vars.TRADER_API_BASE_URL }}
+
+jobs:
+  deploy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the compiled revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Validate deployment settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${BUILD_SERVICE_ACCOUNT:?Set the GCP_BUILD_SERVICE_ACCOUNT repository variable}"
+          : "${WEB_SERVICE_ACCOUNT:?Set the GCP_WEB_SERVICE_ACCOUNT repository variable}"
+          : "${TRADER_API_BASE_URL:?Set the TRADER_API_BASE_URL repository variable}"
+          python3 - <<'PYTHON'
+          import os
+          from urllib.parse import urlsplit
+          value = os.environ["TRADER_API_BASE_URL"]
+          url = urlsplit(value)
+          if (url.scheme != "https" or not url.hostname or url.username or
+              url.password or url.query or url.fragment or
+              any(char.isspace() or char == "," for char in value)):
+              raise SystemExit("TRADER_API_BASE_URL must be a public HTTPS API URL without credentials, query or fragment")
+          PYTHON
+
+      - name: Auth to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          credentials_json: ${{ secrets.AGM_TRADER_SERVICE_ACCOUNT_KEY }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+      - name: Build and deploy using repository configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          gcloud builds submit . \
+            --config=cloudbuild.yaml \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --service-account="projects/$GCP_PROJECT_ID/serviceAccounts/$BUILD_SERVICE_ACCOUNT" \
+            --substitutions="_REGION=$GCP_REGION,_AR_REPOSITORY=$AR_REPOSITORY,_SERVICE=$CLOUD_RUN_SERVICE,_TRADER_API_BASE_URL=$TRADER_API_BASE_URL,_WEB_SERVICE_ACCOUNT=$WEB_SERVICE_ACCOUNT,_IMAGE_TAG=$revision" \
+            --quiet

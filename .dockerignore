@@ -1,5 +1,5 @@
 **
-!Dockerfile.web
+!Dockerfile
 !package.json
 !yarn.lock
 !app.json

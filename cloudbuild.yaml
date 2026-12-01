@@ -5,15 +5,15 @@ steps:
     id: build-pwa
     args:
       - build
-      - --file=Dockerfile.web
+      - --file=Dockerfile
       - --build-arg=EXPO_PUBLIC_TRADER_API_BASE_URL=${_TRADER_API_BASE_URL}
-      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}
       - .
   - name: gcr.io/cloud-builders/docker
     id: push-pwa
     args:
       - push
-      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     id: deploy-pwa
     entrypoint: gcloud
@@ -23,14 +23,15 @@ steps:
       - ${_SERVICE}
       - --project=${PROJECT_ID}
       - --region=${_REGION}
-      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}
       - --service-account=${_WEB_SERVICE_ACCOUNT}
       - --port=8080
       - --allow-unauthenticated
       - --quiet
 substitutions:
   _SERVICE: agm-trader-pwa
+  _IMAGE_TAG: manual
 images:
-  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}
 options:
   logging: CLOUD_LOGGING_ONLY

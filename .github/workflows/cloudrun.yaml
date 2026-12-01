@@ -1,0 +1,79 @@
+name: Daily Cloud Run Refresh
+
+on:
+  schedule:
+    - cron: '0 6 * * *' # 06:00 UTC / midnight Costa Rica
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trader-cloud-run
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'agm-datalake' }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'agm-trader-pwa' }}
+
+jobs:
+  redeploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Auth to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          credentials_json: ${{ secrets.AGM_TRADER_SERVICE_ACCOUNT_KEY }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+      - name: Refresh the currently serving image
+        shell: bash
+        run: |
+          set -euo pipefail
+          service_json="$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format=json)"
+          active_revision="$(SERVICE_JSON="$service_json" python3 - <<'PYTHON'
+          import json
+          import os
+          service = json.loads(os.environ["SERVICE_JSON"])
+          traffic = [row for row in service.get("status", {}).get("traffic", [])
+                     if row.get("percent", 0) > 0]
+          if len(traffic) != 1 or traffic[0].get("percent") != 100 or not traffic[0].get("revisionName"):
+              raise SystemExit("Refresh requires one revision serving 100% of traffic; leave split traffic unchanged")
+          print(traffic[0]["revisionName"])
+          PYTHON
+          )"
+          image="$(gcloud run revisions describe "$active_revision" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+            --format='value(status.imageDigest)')"
+          if [[ ! "$image" =~ @sha256:[[:xdigit:]]{64}$ ]]; then
+            echo "Unable to resolve the serving revision to an immutable image digest" >&2
+            exit 1
+          fi
+          refreshed_at="$(date -u +%Y%m%dT%H%M%SZ)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          new_revision="$(gcloud run deploy "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+            --image="$image" --no-traffic \
+            --update-env-vars="TRADER_WEB_REFRESHED_AT=$refreshed_at" \
+            --format='value(status.latestReadyRevisionName)' --quiet)"
+          if [[ -z "$new_revision" || "$new_revision" == "$active_revision" ]]; then
+            echo "A new ready revision was not created; serving traffic remains unchanged" >&2
+            exit 1
+          fi
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+            --to-revisions="$new_revision=100" --quiet
