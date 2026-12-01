@@ -27,7 +27,9 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "static",
+      "output": "single",
+      "name": "AGM Trader",
+      "shortName": "AGM Trader",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
