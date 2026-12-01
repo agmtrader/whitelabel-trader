@@ -1,0 +1,15 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=server/Dockerfile
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/agm-trader-api:${_IMAGE_TAG}
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/agm-trader-api:${_IMAGE_TAG}
+substitutions:
+  _REGION: us-central1
+  _AR_REPOSITORY: cloud-run-source-deploy
+  _IMAGE_TAG: manual
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -1,5 +1,4 @@
-# Required substitutions: _REGION, _AR_REPOSITORY, _TRADER_API_BASE_URL,
-# _WEB_SERVICE_ACCOUNT. The runtime identity needs no database/secret access.
+# AGM dashboard deployment pattern: build, push, deploy on Cloud Run.
 steps:
   - name: gcr.io/cloud-builders/docker
     id: build-pwa
@@ -29,9 +28,14 @@ steps:
       - --allow-unauthenticated
       - --quiet
 substitutions:
+  _REGION: us-central1
+  _AR_REPOSITORY: cloud-run-source-deploy
+  _TRADER_API_BASE_URL: https://trader-api.agmtechnology.com
+  _WEB_SERVICE_ACCOUNT: agm-trader-web@agm-datalake.iam.gserviceaccount.com
   _SERVICE: agm-trader-pwa
   _IMAGE_TAG: manual
 images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}
 options:
+  machineType: E2_HIGHCPU_8
   logging: CLOUD_LOGGING_ONLY

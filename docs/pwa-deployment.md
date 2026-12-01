@@ -18,16 +18,16 @@ Choose the project and region, and provide an existing Docker Artifact Registry 
 
 Use a dedicated frontend runtime service account with no database or Secret Manager grants. Supply its email as `_WEB_SERVICE_ACCOUNT`. This identity is separate from the API's service account.
 
-The trading API must already have an HTTPS address reachable from the phone. Supply that public address as `_TRADER_API_BASE_URL`; it is compiled into the web bundle and is not a secret. The frontend image does not start or provision the trading API. Its required single-process persistent storage, credentials and ingress controls are documented in [account access](account-access.md#hosted-configuration).
+The selected API address is `https://trader-api.agmtechnology.com`, configured in the root `cloudbuild.yaml`. It is compiled into the web bundle and is not a secret. The frontend can be deployed and installed on a phone before API rollout, but login and trading require a working API at that address. The API is a separate Cloud Run target; its container/build inputs are described in [API deployment](trader-api-deployment.md).
 
 ## Build and deploy
 
 ### GitHub Actions
 
-The workflows follow the AGM API deployment structure:
+The workflows follow the existing AGM dashboard deployment structure:
 
 - `.github/workflows/compile.yml` is named **Compile Check**. It preserves the existing dependency install, TypeScript, lint, regression tests, Expo compatibility, web/native exports and optional protected paper read check.
-- `.github/workflows/cloudbuild.yaml` is named **Trigger Cloud Build**. After a successful **Compile Check** for a push to `main`, it checks out that exact revision, authenticates to Google Cloud and submits the root `cloudbuild.yaml`. Pull-request runs cannot deploy. A manual dispatch from `main` can also submit a build without waiting for another compile run.
+- `.github/workflows/cloudbuild.yaml` is named **Trigger Cloud Build**. After a successful **Compile Check** for a push to `main`, it checks out that exact revision, authenticates with the service-account-key secret, sets up gcloud, and submits the root `cloudbuild.yaml` in `agm-datalake` as `agm-trader-build@agm-datalake.iam.gserviceaccount.com`. Pull-request runs cannot deploy. A manual dispatch from `main` can also submit a build.
 - `.github/workflows/cloudrun.yaml` is named **Daily Cloud Run Refresh**. It runs at 06:00 UTC (midnight in Costa Rica), or manually from `main`. It resolves the single revision serving 100% of traffic to its immutable image digest, creates a fresh ready revision with the same image, and then moves traffic to it. It does not compile or select a newer image. Split traffic is left unchanged and reported as a failed refresh. The first deployment must already exist.
 
 Builds and refreshes share one concurrency group so these workflows do not change the service simultaneously. The refresh changes only `TRADER_WEB_REFRESHED_AT` to force a new revision, preserving other service configuration.
@@ -38,19 +38,13 @@ Configure this repository secret in GitHub Actions:
 | --- | --- |
 | `AGM_TRADER_SERVICE_ACCOUNT_KEY` | Google Cloud service-account JSON for the GitHub deployment identity, following AGM API's key-based authentication pattern. Never commit this key. |
 
-Configure these repository variables:
+No GitHub repository variables are required. The root `cloudbuild.yaml` contains the deployment defaults: project `agm-datalake`, region `us-central1`, registry repository `cloud-run-source-deploy`, service `agm-trader-pwa`, runtime identity `agm-trader-web@agm-datalake.iam.gserviceaccount.com`, and API URL `https://trader-api.agmtechnology.com`. Override its Cloud Build substitutions only when changing the deployment target.
 
-| Variable | Value or default |
-| --- | --- |
-| `GCP_PROJECT_ID` | Defaults to `agm-datalake`, matching AGM API |
-| `GCP_REGION` | Defaults to `us-central1`, matching AGM API |
-| `AR_REPOSITORY` | Defaults to `cloud-run-source-deploy`, matching AGM API |
-| `CLOUD_RUN_SERVICE` | Defaults to `agm-trader-pwa` |
-| `GCP_BUILD_SERVICE_ACCOUNT` | Required: Cloud Build executor service-account email |
-| `GCP_WEB_SERVICE_ACCOUNT` | Required: frontend runtime service-account email |
-| `TRADER_API_BASE_URL` | Required: actual public HTTPS trading API URL |
+The two Trader identities exist, but permissions are not inferred from their names. The build identity needs Cloud Build submission, logging, registry write, staging-bucket access, permission to act as the runtime identity, and Cloud Run deployment permissions, following the dashboard's setup. The web runtime needs no database or Secret Manager permissions. Configure `AGM_TRADER_SERVICE_ACCOUNT_KEY` in this repository using the same secure key-based setup as the other AGM deployments.
 
-The GitHub identity needs permission to submit builds and act as the selected Cloud Build executor, plus read/deploy/route-update permissions on the frontend Cloud Run service and permission to act as its runtime identity for refreshes. The Cloud Build executor needs the Artifact Registry, Cloud Run deployment and logging permissions described above. These workflows do not create identities, grant IAM permissions, provision the backend, or populate GitHub secrets/variables.
+The CLI account now has Project IAM Admin and the original project-policy grant succeeds. The Trader build identity has Cloud Build Editor, Logs Writer, bucket-scoped object access, project-level Artifact Registry Writer, matching the existing build identity pattern, and permission to act as the two Trader identities. The real build-credential check also required Service Usage Consumer on the project and bucket-scoped Storage Bucket Viewer for staging-bucket metadata; these grants are now applied. The workflow explicitly specifies the verified staging bucket, avoiding the SDK's project-wide bucket listing for automatic bucket discovery. Cloud Run Admin is temporary during first creation and should be scoped to the PWA service immediately afterward.
+
+The private key for `AGM_TRADER_SERVICE_ACCOUNT_KEY` has been created at `keys/agm-trader-build.json` (mode 0600). That directory is Git-ignored and excluded from both build upload paths. Its contents have been installed as the GitHub repository secret and only the secret name/update time were read back; never paste the key into chat. The CLI deployment test uses a per-command credential override, preserving the operator's active gcloud login.
 
 Automatic image tags use the compiled Git commit SHA, making the build and deployed revision traceable to the checked source. If branch protection requires the former `validate` job, update that required check to `compile` when adopting the rename.
 
@@ -63,6 +57,7 @@ gcloud builds submit . \
   --project=YOUR_PROJECT_ID \
   --region=YOUR_REGION \
   --config=cloudbuild.yaml \
+  --gcs-source-staging-dir=gs://agm-datalake_cloudbuild/source \
   --service-account=projects/YOUR_PROJECT_ID/serviceAccounts/YOUR_BUILD_SERVICE_ACCOUNT_EMAIL \
   --substitutions=_REGION=YOUR_REGION,_AR_REPOSITORY=YOUR_REPOSITORY,_TRADER_API_BASE_URL=https://YOUR_TRADER_API_HOST,_WEB_SERVICE_ACCOUNT=YOUR_WEB_SERVICE_ACCOUNT_EMAIL,_IMAGE_TAG=YOUR_RELEASE_TAG
 ```

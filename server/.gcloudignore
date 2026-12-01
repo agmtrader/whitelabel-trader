@@ -1,0 +1,12 @@
+**
+!package.json
+!yarn.lock
+!scripts/
+!scripts/patch-query-string.mjs
+!server/
+!server/*.mjs
+!server/certs/
+!server/certs/*.crt
+!server/Dockerfile
+!server/Dockerfile.dockerignore
+!server/cloudbuild.yaml
