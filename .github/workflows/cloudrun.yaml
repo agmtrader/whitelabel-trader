@@ -65,15 +65,26 @@ jobs:
             exit 1
           fi
           refreshed_at="$(date -u +%Y%m%dT%H%M%SZ)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          new_revision="$(gcloud run deploy "$CLOUD_RUN_SERVICE" \
+          revision_suffix="refresh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          new_revision="$CLOUD_RUN_SERVICE-$revision_suffix"
+          gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
-            --image="$image" --no-traffic \
+            --image="$image" --no-traffic --revision-suffix="$revision_suffix" \
             --update-env-vars="TRADER_WEB_REFRESHED_AT=$refreshed_at" \
-            --format='value(status.latestReadyRevisionName)' --quiet)"
-          if [[ -z "$new_revision" || "$new_revision" == "$active_revision" ]]; then
-            echo "A new ready revision was not created; serving traffic remains unchanged" >&2
-            exit 1
-          fi
+            --quiet
+          revision_json="$(gcloud run revisions describe "$new_revision" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format=json)"
+          REVISION_JSON="$revision_json" EXPECTED_REVISION="$new_revision" EXPECTED_IMAGE="$image" python3 - <<'PYTHON'
+          import json
+          import os
+          revision = json.loads(os.environ["REVISION_JSON"])
+          status = revision.get("status", {})
+          ready = any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                      for condition in status.get("conditions", []))
+          if (revision.get("metadata", {}).get("name") != os.environ["EXPECTED_REVISION"]
+                  or status.get("imageDigest") != os.environ["EXPECTED_IMAGE"] or not ready):
+              raise SystemExit("The refresh revision is not ready with the expected image; serving traffic remains unchanged")
+          PYTHON
           gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
             --to-revisions="$new_revision=100" --quiet
