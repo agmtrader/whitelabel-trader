@@ -9,10 +9,10 @@ Order tickets, portfolio, funding, notifications, and profile/security screens a
 ## Local development
 
 ```bash
-npm ci
-npm run server
+yarn install
+yarn server
 # In another terminal:
-npm run web
+yarn web
 ```
 
 For a preview without a file watcher:
@@ -47,17 +47,17 @@ Local browser validation on October 14, 2026 verified FD login, watchlists, stoc
 
 ## Dependency security
 
-The October 16, 2026 dependency refresh stays on Expo SDK 57 and aligns native packages with Expo's recommended versions. `npm ci` runs `scripts/patch-query-string.mjs` through `postinstall`; install scripts must run. This checked, idempotent patch preserves Expo Router's CommonJS interface while using the patched ESM URI decoder. Xcode's UUID and Metro overrides retain compatible APIs and remove vulnerable transitive versions. Recheck these overrides and remove the patch when upstream consumers support the fixed dependencies directly.
+Use Yarn 1.22.22 and the committed `yarn.lock` for dependency installation. Yarn `resolutions` enforce the security and compatibility pins; the obsolete npm lockfile and npm-only `overrides` have been replaced. Expo Router stays on the SDK 57 line: Router 58 failed static rendering with this SDK. `postinstall` retains the checked query-string CommonJS adapter for decode-uri-component 0.5.1. The deepmerge patch is no longer called because that dependency has been removed. Installation and build checks do not establish physical-device acceptance or clear the remaining dependency alerts.
 
 The refreshed lockfile removes the vulnerable versions behind 49 of the 51 alerts captured that day, including the critical `shell-quote` alert. GitHub withdrew the [braces recursion advisory](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) on October 23, 2026 because it is not practically exploitable; it does not require a dependency change for this report.
 
-The October 28, 2026 refresh pins both Expo CLI and code-signing consumers to official `node-forge` 1.4.2 through an override and the lockfile. Its [upstream security release](https://github.com/digitalbazaar/forge/blob/v1.4.2/CHANGELOG.md) fixes [CVE-2026-85393](https://github.com/advisories/GHSA-86w9-cpqp-85rv) by requiring canonical DER DigestInfo bytes, rejecting extra nested elements, nonempty NULL parameters, non-minimal lengths and noncanonical OIDs. Version 1.4.2 also preserves PEM decoding of Buffer inputs. This replaces the temporary Forge 1.4.0 postinstall backport; Forge protection no longer depends on install scripts. The separate query-string adapter still requires install scripts.
+The October 28, 2026 refresh pinned both Expo CLI and code-signing consumers to official `node-forge` 1.4.2 through an npm override and the npm lockfile. Its [upstream security release](https://github.com/digitalbazaar/forge/blob/v1.4.2/CHANGELOG.md) fixes [CVE-2026-85393](https://github.com/advisories/GHSA-86w9-cpqp-85rv) by requiring canonical DER DigestInfo bytes, rejecting extra nested elements, nonempty NULL parameters, non-minimal lengths and noncanonical OIDs. Version 1.4.2 also preserves PEM decoding of Buffer inputs. This replaced the temporary Forge 1.4.0 postinstall backport. These are historical npm remediation details, not assurance about the current Yarn installation or later advisories.
 
 Dependency remediation and GitHub's default-branch rescan are tracked in [#15](https://github.com/agmtrader/whitelabel-trader/issues/15). Local validation does not establish hosted or physical-device acceptance.
 
 The remaining October 28 high-severity [Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) is addressed by pinning all consumers to official Zod 4.6.7. Its bounded-collection checks reject oversized input before validating every element. Expo CLI's plugin and MCP schemas and React Hooks' explicit Zod v4 integration are checked for compatibility; this override crosses Expo CLI's declared Zod v3 range.
 
-The low-severity [deepmerge prototype-poisoning advisory](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) has no published fixed release. `scripts/patch-deepmerge.mjs` rejects `__proto__` in both merge loops across every locked copy's CommonJS, UMD and source distributions during `postinstall`. It checks the exact 4.3.1 version and source hashes, fails on drift or partial patches, and preserves ordinary configuration keys. Install scripts must run; `--ignore-scripts` skips this mitigation. The package remains version 4.3.1, so its version-based low-severity audit warning remains. Replace the backport with a compatible official fixed release when available.
+The earlier deepmerge postinstall backport is no longer invoked because the dependency has been removed. If a future dependency change reintroduces deepmerge, review its current advisory status and the installed version before restoring or replacing the historical patch.
 
 ## Design assets
 
