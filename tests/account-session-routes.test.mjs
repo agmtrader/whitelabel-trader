@@ -521,6 +521,11 @@ test("responses and structured logs omit provider errors and session secrets", a
   assert.deepEqual(logs.map(JSON.parse), [
     {
       service: "trader-server",
+      event: "broker_connect_failed",
+      stage: "sso",
+    },
+    {
+      service: "trader-server",
       event: "request_failed",
       route: "connect",
       statusCode: 502,

@@ -22,16 +22,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-      - run: npx expo install --check
-      - run: npm run export:web
+          cache: yarn
+          cache-dependency-path: yarn.lock
+      - run: yarn install --frozen-lockfile --non-interactive
+      - run: yarn typecheck
+      - run: yarn lint
+      - run: yarn test
+      - run: yarn expo install --check
+      - run: yarn export:web
         env:
           EXPO_PUBLIC_TRADER_API_BASE_URL: https://api.example.test
-      - run: npx expo export --platform ios --platform android --output-dir output/native --max-workers 2
+      - run: yarn expo export --platform ios --platform android --output-dir output/native --max-workers 2
         env:
           EXPO_PUBLIC_TRADER_API_BASE_URL: https://api.example.test
   paper-read-check:

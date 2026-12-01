@@ -2,6 +2,7 @@
   "name": "my-app",
   "main": "expo-router/entry",
   "version": "1.0.0",
+  "packageManager": "yarn@1.22.22",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo/metro-runtime": "~57.0.19",
@@ -33,7 +34,7 @@
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
-    "react-native-svg": "^15.15.4",
+    "react-native-svg": "15.15.4",
     "react-native-web": "~0.21.0",
     "react-native-worklets": "0.10.1"
   },
@@ -74,6 +75,15 @@
     "metro-config": "0.84.5",
     "glob": "14.0.2",
     "minimatch@>=7.0.0 <11.0.1": "11.0.1"
+  },
+  "resolutions": {
+    "node-forge": "1.4.3",
+    "zod": "4.6.7",
+    "xcode/uuid": "11.1.1",
+    "decode-uri-component": "0.5.1",
+    "metro": "0.84.5",
+    "metro-config": "0.84.5",
+    "glob": "14.0.7"
   },
   "private": true,
   "engines": {

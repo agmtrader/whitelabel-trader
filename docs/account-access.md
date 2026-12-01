@@ -85,6 +85,8 @@ With two approved FD paper accounts, enter each IBKR username, verify code deliv
 
 ## Release and paper checks
 
+Use Node.js 24 and Yarn Classic 1.22.22. Install dependencies with `yarn install --frozen-lockfile --non-interactive`. CI uses the committed `yarn.lock` for installation and caching, then runs `yarn typecheck`, `yarn lint`, `yarn test`, `yarn expo install --check`, and web/iOS/Android exports. Keep the Yarn `resolutions` entries when updating dependencies: they preserve the decoder compatibility patch and the existing tooling pins.
+
 Release builds must supply `EXPO_PUBLIC_TRADER_API_BASE_URL` explicitly. The compiled app reports a configuration error when that value is missing. iOS enforces App Transport Security. Local networking remains available for development.
 
 The manually dispatched `paper-read-check` job uses environment secrets `TRADER_PAPER_API_URL`, `TRADER_PAPER_SESSION_TOKEN` and `TRADER_PAPER_ACCOUNT_ID`. Supply a short-lived app session obtained through the normal verified login. The job requires HTTPS and provider-confirmed `DEMO` metadata, checks current portfolio and activity, and prints only the result. The normal application supports provider-authorized live and paper accounts.
