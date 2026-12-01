@@ -32,6 +32,8 @@ The workflows follow the existing AGM dashboard deployment structure:
 
 Builds and refreshes share one concurrency group so these workflows do not change the service simultaneously. The refresh changes only `TRADER_WEB_REFRESHED_AT`, preserving other service configuration. It names the new revision explicitly and verifies that revision's readiness and immutable image digest before moving traffic, rather than relying on the deployment command's formatted output.
 
+The release build explicitly moves 100% of traffic to the latest revision after deployment. This restores latest-revision routing even when the previous daily refresh pinned traffic to a specific revision; a successful image deployment alone does not guarantee that the new image is serving.
+
 Configure this repository secret in GitHub Actions:
 
 | Secret | Value |
