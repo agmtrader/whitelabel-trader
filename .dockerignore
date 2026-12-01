@@ -1,0 +1,15 @@
+**
+!Dockerfile.web
+!package.json
+!yarn.lock
+!app.json
+!tsconfig.json
+!scripts/
+!scripts/patch-query-string.mjs
+!scripts/web-server.mjs
+!src/
+!src/**
+!assets/
+!assets/**
+!public/
+!public/**

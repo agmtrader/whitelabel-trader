@@ -1,0 +1,36 @@
+# Required substitutions: _REGION, _AR_REPOSITORY, _TRADER_API_BASE_URL,
+# _WEB_SERVICE_ACCOUNT. The runtime identity needs no database/secret access.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build-pwa
+    args:
+      - build
+      - --file=Dockerfile.web
+      - --build-arg=EXPO_PUBLIC_TRADER_API_BASE_URL=${_TRADER_API_BASE_URL}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - .
+  - name: gcr.io/cloud-builders/docker
+    id: push-pwa
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy-pwa
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --project=${PROJECT_ID}
+      - --region=${_REGION}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - --service-account=${_WEB_SERVICE_ACCOUNT}
+      - --port=8080
+      - --allow-unauthenticated
+      - --quiet
+substitutions:
+  _SERVICE: agm-trader-pwa
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+options:
+  logging: CLOUD_LOGGING_ONLY
