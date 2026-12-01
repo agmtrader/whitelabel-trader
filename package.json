@@ -4,7 +4,8 @@
   "version": "1.0.0",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
-    "@expo/ui": "~57.0.26",
+    "@expo/metro-runtime": "~57.0.19",
+    "@expo/ui": "~57.0.3",
     "@google-cloud/secret-manager": "^6.2.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~57.0.33",
@@ -16,7 +17,7 @@
     "expo-image": "~57.0.5",
     "expo-linear-gradient": "~57.0.2",
     "expo-linking": "~57.0.14",
-    "expo-router": "~57.0.31",
+    "expo-router": "~57.0.32",
     "expo-splash-screen": "~57.0.11",
     "expo-status-bar": "~57.0.1",
     "expo-symbols": "~57.0.0",
@@ -56,9 +57,9 @@
     "lint": "expo lint && eslint server tests scripts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "postinstall": "node scripts/patch-query-string.mjs",
     "export:web": "expo export --platform web --output-dir output/mobile-preview --max-workers 2",
-    "preview": "node scripts/preview.mjs"
+    "preview": "node scripts/preview.mjs",
+    "postinstall": "node scripts/patch-query-string.mjs"
   },
   "overrides": {
     "node-forge": "1.4.3",
