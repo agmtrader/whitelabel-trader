@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
+    "@expo/metro-runtime": "~57.0.19",
     "@expo/ui": "~57.0.3",
     "@google-cloud/secret-manager": "^6.2.0",
     "expo": "~57.0.30",
@@ -15,7 +16,7 @@
     "expo-image": "~57.0.5",
     "expo-linear-gradient": "~57.0.2",
     "expo-linking": "~57.0.1",
-    "expo-router": "~58.0.31",
+    "expo-router": "~57.0.32",
     "expo-splash-screen": "~57.0.10",
     "expo-status-bar": "~57.0.1",
     "expo-symbols": "~57.0.0",
@@ -52,21 +53,18 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "postinstall": "node scripts/patch-query-string.mjs && node scripts/patch-deepmerge.mjs",
     "export:web": "expo export --platform web --output-dir output/mobile-preview --max-workers 2",
-    "preview": "node scripts/preview.mjs"
+    "preview": "node scripts/preview.mjs",
+    "postinstall": "node scripts/patch-query-string.mjs"
   },
-  "overrides": {
-    "node-forge": "1.4.2",
+  "private": true,
+  "packageManager": "yarn@1.22.22",
+  "resolutions": {
+    "node-forge": "1.4.3",
     "zod": "4.6.7",
-    "xcode": {
-      "uuid": "11.1.1"
-    },
-    "query-string": {
-      "decode-uri-component": "0.5.0"
-    },
+    "**/xcode/uuid": "11.1.1",
+    "decode-uri-component": "0.5.1",
     "metro": "0.84.5",
     "metro-config": "0.84.5"
-  },
-  "private": true
+  }
 }
