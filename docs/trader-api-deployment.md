@@ -27,6 +27,8 @@ The root Cloud Build configuration supplies production settings and the existing
 
 `TRADER_INGRESS=cloud-run` is accepted only in production with Cloud Run's service/revision environment. HTTPS and exact allowed origins remain required for API requests. The service uses Cloud Run's managed ingress forwarding; externally supplied leftmost forwarded addresses are not trusted.
 
+IBKR SSO binds to the API server's public egress address, discovered through `https://api.ipify.org`, rather than the incoming browser/ingress address. The latter remains separate for request security. A failed discovery stops the connection with `BROKER_CLIENT_IP_UNAVAILABLE`; it never falls back to an ingress address. Cloud Run deployments must keep the outbound address stable across discovery and subsequent IBKR requests, using VPC egress through Cloud NAT with a static address when needed. Public-address discovery alone does not guarantee stable Cloud Run egress. Confirm SSO creation, brokerage initialization, account discovery and session status through the hosted application after deployment.
+
 One warm instance, a service maximum of one, session affinity, and continuously allocated CPU support the process-local IBKR clients and email delivery after the challenge response. PostgreSQL advisory transaction locks serialize each account across revision overlap. Committed order intent/audit writes occur before broker submission. A shared lease prevents a retired process from using or logging out another process's IBKR connection. Provider credentials remain in memory; a backend restart requires reconnecting to IBKR.
 
 ## Acceptance

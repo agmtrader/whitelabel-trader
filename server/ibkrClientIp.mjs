@@ -21,9 +21,13 @@ export function createIbkrClientIpResolver(
   let pending;
 
   return async function resolveClientIp(peer) {
-    // Hosted requests retain the client address established by the trusted
-    // ingress. Discovery is only for local development on the same network.
-    if (config.production || !config.resolveLocalIbkrIp || !localAddress(peer))
+    // This server consumes the SSO token, so hosted sessions must bind to its
+    // public egress address rather than the browser/ingress address. Keep the
+    // incoming client IP separate for transport checks and rate limiting.
+    if (
+      !config.production &&
+      (!config.resolveLocalIbkrIp || !localAddress(peer))
+    )
       return peer;
     if (cached && expiresAt > now()) return cached;
     pending ??= (async () => {
