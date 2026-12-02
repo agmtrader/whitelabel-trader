@@ -333,17 +333,17 @@ function ConnectionSheet({
             {trading.signedIn
               ? "Volvé a conectar tu cuenta vinculada de IBKR."
               : verifying
-                ? "Si tu usuario está registrado, vas a recibir un código de 8 dígitos en el correo asociado."
+                ? "Si tu usuario está registrado, vas a recibir un código de 6 dígitos en el correo asociado."
                 : "Ingresá tu usuario IBKR. Te enviaremos un código al correo registrado en AGM."}
           </Txt>
           {!trading.signedIn &&
             (verifying ? (
               <Input
                 accessibilityLabel="Código de inicio de sesión"
-                placeholder="Código de 8 dígitos"
+                placeholder="Código de 6 dígitos"
                 keyboardType="number-pad"
                 autoComplete="one-time-code"
-                maxLength={8}
+                maxLength={6}
                 value={login.code}
                 onChangeText={login.setCode}
                 editable={!busy}

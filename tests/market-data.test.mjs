@@ -166,7 +166,7 @@ test("real client boundary sends the session header and normalizes IBKR watchlis
     return Response.json(payload);
   });
   const challengeId = await requestTraderSignIn("fixture-user");
-  await signInToTrader({ challengeId, code: "12345678" });
+  await signInToTrader({ challengeId, code: "123456" });
   await connectBrokerage();
   assert.deepEqual(JSON.parse(seen[0].init.body), {
     username: "fixture-user",
@@ -174,7 +174,7 @@ test("real client boundary sends the session header and normalizes IBKR watchlis
   assert.equal(seen[0].init.headers["X-Trader-Session"], undefined);
   assert.deepEqual(JSON.parse(seen[1].init.body), {
     challengeId,
-    code: "12345678",
+    code: "123456",
   });
   assert.equal(seen[1].init.headers["X-Trader-Session"], undefined);
   assert.deepEqual(JSON.parse(seen[2].init.body), {});
@@ -229,7 +229,7 @@ test("an old request cannot expire the replacement user's session", async (t) =>
       aliases: {},
     });
   });
-  await signInToTrader({ challengeId: "first", code: "11111111" });
+  await signInToTrader({ challengeId: "first", code: "111111" });
   const old = fetchMarketSnapshots(["265598"]);
   await signInToTrader({ challengeId: "second", code: "22222222" });
   finish(
@@ -261,7 +261,7 @@ test("failed broker logout clears app credentials and reports the unconfirmed br
       return Response.json({ brokerLogoutConfirmed: false });
     return Response.json({ accounts: [], aliases: {} });
   });
-  await signInToTrader({ challengeId: "challenge", code: "11111111" });
+  await signInToTrader({ challengeId: "challenge", code: "111111" });
   await assert.rejects(signOutOfTrader(), /IBKR no confirmó/);
   await fetchBrokerageAccounts();
   assert.equal(headers.at(-1), undefined);

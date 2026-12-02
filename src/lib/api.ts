@@ -127,7 +127,12 @@ async function authorizedRequest<T>(
     );
   let apiUrl: URL;
   try {
-    apiUrl = new URL(API_BASE_URL);
+    apiUrl =
+      API_BASE_URL === "/api" &&
+      typeof window !== "undefined" &&
+      window.location?.origin
+        ? new URL("/api", window.location.origin)
+        : new URL(API_BASE_URL);
   } catch {
     throw new APIError("La URL de la API no es válida.");
   }
@@ -148,14 +153,17 @@ async function authorizedRequest<T>(
       "La API requiere una dirección HTTPS válida para esta versión.",
     );
   }
-  const response = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(sessionId ? { "X-Trader-Session": sessionId } : {}),
-      ...(init?.headers ?? {}),
+  const response = await fetchWithTimeout(
+    `${apiUrl.href.replace(/\/$/, "")}${path}`,
+    {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(sessionId ? { "X-Trader-Session": sessionId } : {}),
+        ...(init?.headers ?? {}),
+      },
     },
-  });
+  );
 
   if (checkSession && sessionId && sessionId !== traderSessionId) {
     throw new APIError("La sesión cambió durante la solicitud.");

@@ -15,3 +15,8 @@
 !assets/**
 !public/
 !public/**
+!server/
+!server/*.mjs
+!server/package.json
+!server/certs/
+!server/certs/*.crt

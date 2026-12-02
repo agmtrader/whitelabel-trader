@@ -17,12 +17,14 @@ const types = {
   ".json": "application/json; charset=utf-8",
 };
 
-export async function createWebServer({ root = "output/mobile-preview" } = {}) {
+export async function createWebHandler({
+  root = "output/mobile-preview",
+} = {}) {
   const directory = resolve(root);
   const index = resolve(directory, "index.html");
   if (!(await stat(index)).isFile()) throw new Error("Missing web export");
 
-  return createServer(async (request, response) => {
+  return async (request, response) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "same-origin");
     response.setHeader("Cache-Control", "no-cache");
@@ -55,7 +57,8 @@ export async function createWebServer({ root = "output/mobile-preview" } = {}) {
           if (!(await stat(candidate)).isFile()) continue;
           const body = await readFile(candidate);
           response.writeHead(200, {
-            "Content-Type": types[extname(candidate)] || "application/octet-stream",
+            "Content-Type":
+              types[extname(candidate)] || "application/octet-stream",
             "Content-Length": body.length,
             "Cache-Control":
               candidate !== index && pathname.startsWith("/_expo/static/")
@@ -70,11 +73,19 @@ export async function createWebServer({ root = "output/mobile-preview" } = {}) {
       }
       response.writeHead(404).end("Not found");
     } catch (error) {
-      response.writeHead(error instanceof URIError ? 400 : 500).end(
-        error instanceof URIError ? "Invalid request" : "Unable to serve page",
-      );
+      response
+        .writeHead(error instanceof URIError ? 400 : 500)
+        .end(
+          error instanceof URIError
+            ? "Invalid request"
+            : "Unable to serve page",
+        );
     }
-  });
+  };
+}
+
+export async function createWebServer(options) {
+  return createServer(await createWebHandler(options));
 }
 
 export async function startWebServer({
@@ -89,6 +100,9 @@ export async function startWebServer({
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   await startWebServer();
 }

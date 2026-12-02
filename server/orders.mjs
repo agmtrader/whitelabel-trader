@@ -1,4 +1,5 @@
 import { orderBelongsToAccount } from "./accountAccess.mjs";
+import { isDeepStrictEqual } from "node:util";
 import {
   number,
   portfolioAccount,
@@ -160,8 +161,9 @@ export function createOrderWorkflow(
   const snapshots = new WeakMap();
   const trades = new WeakMap();
 
-  function list(link) {
-    return store.list(link.tradingKey).map((intent) => {
+  async function list(link) {
+    const result = [];
+    for (const intent of await store.list(link.tradingKey)) {
       if (
         intent.state === "submitting" ||
         (intent.state === "warning" &&
@@ -169,27 +171,29 @@ export function createOrderWorkflow(
             now() > intent.replyUntil))
       ) {
         activeWarnings.delete(link.tradingKey);
-        return store.save(link.tradingKey, {
-          ...intent,
-          state: "unknown",
-          messages: ["Reconcilia el resultado con IBKR antes de continuar."],
-        });
-      }
-      return intent;
-    });
+        result.push(
+          await store.save(link.tradingKey, {
+            ...intent,
+            state: "unknown",
+            messages: ["Reconcilia el resultado con IBKR antes de continuar."],
+          }),
+        );
+      } else result.push(intent);
+    }
+    return result;
   }
 
-  function pendingWarning(link) {
-    return list(link).find((intent) => intent.state === "warning");
+  async function pendingWarning(link) {
+    return (await list(link)).find((intent) => intent.state === "warning");
   }
 
-  function assertNoPending(link) {
-    if (list(link).some((intent) => unresolved.has(intent.state)))
+  async function assertNoPending(link) {
+    if ((await list(link)).some((intent) => unresolved.has(intent.state)))
       throw unavailable("ORDER_RECONCILIATION_REQUIRED", 409);
   }
 
-  function get(link, id) {
-    const intent = store.get(link.tradingKey, id);
+  async function get(link, id) {
+    const intent = await store.get(link.tradingKey, id);
     if (!intent) throw unavailable("RESOURCE_DENIED", 404);
     return intent;
   }
@@ -207,7 +211,7 @@ export function createOrderWorkflow(
       payload.orders.length >= 1000
     )
       throw unavailable();
-    const recorded = store.list(link.tradingKey);
+    const recorded = await store.list(link.tradingKey);
     const rows = payload.orders
       .filter((row) => orderBelongsToAccount(row, accountId))
       .map((raw) => {
@@ -283,7 +287,7 @@ export function createOrderWorkflow(
     const row = current.rows.find((entry) => entry.orderId === id);
     // Durable IDs came from a scoped provider acknowledgement. Never probe an
     // arbitrary caller-supplied order ID against the provider status endpoint.
-    const intent = list(link).find((entry) => entry.orderId === id);
+    const intent = (await list(link)).find((entry) => entry.orderId === id);
     if (!row && !intent) throw unavailable("RESOURCE_DENIED", 404);
     return readStatus(client, link, id, row);
   }
@@ -309,7 +313,7 @@ export function createOrderWorkflow(
     const original = modifyId ? await ownedOrder(client, link, modifyId) : null;
     if (
       modifyId &&
-      list(link).some(
+      (await list(link)).some(
         (intent) =>
           intent.kind === "cancel" &&
           intent.orderId === modifyId &&
@@ -520,9 +524,9 @@ export function createOrderWorkflow(
   }
 
   async function write(client, user, intent, operation, declined = false) {
-    assertAuthorized(user, client);
+    await assertAuthorized(user, client);
     const link = user.link;
-    store.save(link.tradingKey, { ...intent, state: "submitting" });
+    await store.save(link.tradingKey, { ...intent, state: "submitting" });
     snapshots.delete(client);
     try {
       const payload = await operation();
@@ -564,13 +568,13 @@ export function createOrderWorkflow(
   return {
     pendingWarning,
     list,
-    invalidateSession(link) {
+    async invalidateSession(link) {
       activeWarnings.delete(link.tradingKey);
-      list(link);
+      await list(link);
     },
     async preview(client, user, body) {
       exactBody(body, ["ticket", "modifyOrderId"]);
-      assertNoPending(user.link);
+      await assertNoPending(user.link);
       if (
         body.modifyOrderId !== undefined &&
         !/^[1-9]\d*$/.test(String(body.modifyOrderId))
@@ -582,7 +586,7 @@ export function createOrderWorkflow(
         body.ticket,
         body.modifyOrderId && String(body.modifyOrderId),
       );
-      assertAuthorized(user, client);
+      await assertAuthorized(user, client);
       return store.create(user.link.tradingKey, {
         ...values,
         kind: body.modifyOrderId ? "modify" : "submit",
@@ -594,10 +598,10 @@ export function createOrderWorkflow(
     },
     async submit(client, user, id) {
       requireWrites();
-      const intent = get(user.link, id);
+      const intent = await get(user.link, id);
       if (intent.state !== "previewed")
-        return list(user.link).find((row) => row.id === id);
-      assertNoPending(user.link);
+        return (await list(user.link)).find((row) => row.id === id);
+      await assertNoPending(user.link);
       if (intent.sessionId !== user.sessionId || now() > intent.expiresAt)
         throw unavailable("ORDER_REVIEW_EXPIRED", 409);
       const fresh = await validate(
@@ -606,12 +610,10 @@ export function createOrderWorkflow(
         intent.ticket,
         intent.kind === "modify" ? intent.orderId : undefined,
       );
-      assertAuthorized(user, client);
+      await assertAuthorized(user, client);
       if (now() > intent.expiresAt)
         throw unavailable("ORDER_REVIEW_EXPIRED", 409);
-      if (
-        JSON.stringify(fresh.estimates) !== JSON.stringify(intent.estimates)
-      ) {
+      if (!isDeepStrictEqual(fresh.estimates, intent.estimates)) {
         return store.save(user.link.tradingKey, {
           ...intent,
           ...fresh,
@@ -636,7 +638,7 @@ export function createOrderWorkflow(
     async reply(client, user, id, body) {
       requireWrites();
       exactBody(body, ["confirmed", "warningVersion"]);
-      const intent = list(user.link).find((entry) => entry.id === id);
+      const intent = (await list(user.link)).find((entry) => entry.id === id);
       if (!intent) throw unavailable("RESOURCE_DENIED", 404);
       if (intent.state !== "warning") return intent;
       if (
@@ -671,8 +673,8 @@ export function createOrderWorkflow(
       requireWrites();
       exactBody(body, ["confirmed"]);
       if (body.confirmed !== true) throw unavailable("INVALID_TICKET", 400);
-      assertNoPending(user.link);
-      const existing = list(user.link).find(
+      await assertNoPending(user.link);
+      const existing = (await list(user.link)).find(
         (intent) =>
           intent.kind === "cancel" &&
           intent.orderId === id &&
@@ -682,8 +684,8 @@ export function createOrderWorkflow(
       const row = await ownedOrder(client, user.link, id);
       if (!supportedResting(row) || row.cannotCancel)
         throw unavailable("UNSUPPORTED_ORDER", 409);
-      assertAuthorized(user, client);
-      const intent = store.create(user.link.tradingKey, {
+      await assertAuthorized(user, client);
+      const intent = await store.create(user.link.tradingKey, {
         kind: "cancel",
         orderId: id,
         state: "submitting",
@@ -720,8 +722,8 @@ export function createOrderWorkflow(
       }
     },
     async activity(client, user) {
-      const intents = list(user.link);
-      if (pendingWarning(user.link))
+      const intents = await list(user.link);
+      if (await pendingWarning(user.link))
         return {
           intents,
           orders: null,
@@ -787,7 +789,7 @@ export function createOrderWorkflow(
               row.orderType === intent.ticket.orderType &&
               (row.orderType === "MKT" || row.price === intent.ticket.price));
           if (modified)
-            store.save(user.link.tradingKey, {
+            await store.save(user.link.tradingKey, {
               ...intent,
               state,
               orderId: row.orderId,
@@ -809,14 +811,14 @@ export function createOrderWorkflow(
             0,
           );
           if (filled > 0 && filled <= intent.ticket.quantity)
-            store.save(user.link.tradingKey, {
+            await store.save(user.link.tradingKey, {
               ...intent,
               filled,
               state: filled === intent.ticket.quantity ? "filled" : "unknown",
             });
         }
       }
-      const currentIntents = list(user.link);
+      const currentIntents = await list(user.link);
       return {
         intents: currentIntents,
         orders: current.rows.map((row) => ({

@@ -461,17 +461,17 @@ export default function TraderAppScreen() {
                     autoCorrect={false}
                     autoComplete={login.challengeId ? 'one-time-code' : 'username'}
                     keyboardType={login.challengeId ? 'number-pad' : 'default'}
-                    maxLength={login.challengeId ? 8 : 64}
+                    maxLength={login.challengeId ? 6 : 64}
                     editable={!loginBusy}
                     onChangeText={login.challengeId ? login.setCode : login.setUsername}
-                    placeholder={login.challengeId ? '8-digit code' : 'IBKR username'}
+                    placeholder={login.challengeId ? '6-digit code' : 'IBKR username'}
                     placeholderTextColor="#94A3B8"
                     style={styles.loginInput}
                     value={login.challengeId ? login.code : login.username}
                     onSubmitEditing={() => void handleLogin()}
                   />
                   {login.challengeId ? (
-                    <Text style={styles.inputLabel}>If your username is registered, check the email on file for an 8-digit code.</Text>
+                    <Text style={styles.inputLabel}>If your username is registered, check the email on file for a 6-digit code.</Text>
                   ) : null}
                 </>}
                 <Pressable

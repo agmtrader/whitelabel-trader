@@ -47,6 +47,6 @@ export function useEmailLogin() {
     error,
     requestCode,
     reset,
-    canVerify: /^\d{8}$/.test(code),
+    canVerify: /^\d{6}$/.test(code),
   };
 }

@@ -16,7 +16,7 @@ const maxAttempts = 5;
 const maxRecipients = 10_000;
 const maxDeliveries = 25;
 const idPattern = /^[A-Za-z0-9_-]{43}$/;
-const codePattern = /^\d{8}$/;
+const codePattern = /^\d{6}$/;
 
 export function createLoginChallenges({
   findAccount,
@@ -79,7 +79,7 @@ export function createLoginChallenges({
     }
 
     const id = randomBytes(32).toString("base64url");
-    const code = String(randomInt(100_000_000)).padStart(8, "0");
+    const code = String(randomInt(1_000_000)).padStart(6, "0");
     if (recipient.challengeId) pending.delete(recipient.challengeId);
     Object.assign(recipient, {
       count: recipient.count + 1,

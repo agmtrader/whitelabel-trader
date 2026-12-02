@@ -80,6 +80,18 @@ function isAllowedOrigin(origin, production) {
 }
 
 function loadSecurityConfig(env, production) {
+  const stateStore = env.TRADER_STATE_STORE ?? "sqlite";
+  if (!["sqlite", "postgres"].includes(stateStore))
+    throw new Error("Invalid TRADER_STATE_STORE");
+  if (production && env.K_SERVICE && stateStore !== "postgres")
+    throw new Error("Cloud Run requires durable PostgreSQL state");
+  const ingress = env.TRADER_INGRESS ?? "trusted-proxy";
+  if (
+    !["trusted-proxy", "cloud-run"].includes(ingress) ||
+    (ingress === "cloud-run" &&
+      (!production || !env.K_SERVICE || !env.K_REVISION))
+  )
+    throw new Error("Invalid TRADER_INGRESS");
   const originSetting = production
     ? required(env, "TRADER_ALLOWED_ORIGINS")
     : env.TRADER_ALLOWED_ORIGINS;
@@ -89,20 +101,25 @@ function loadSecurityConfig(env, production) {
     throw new Error("TRADER_ALLOWED_ORIGINS must contain exact origins");
   }
 
-  const proxySetting = production
-    ? required(env, "TRADER_TRUSTED_PROXIES")
-    : env.TRADER_TRUSTED_PROXIES;
+  const proxySetting =
+    production && ingress !== "cloud-run"
+      ? required(env, "TRADER_TRUSTED_PROXIES")
+      : env.TRADER_TRUSTED_PROXIES;
   const trustedProxies =
     proxySetting === undefined ? [] : list(proxySetting).map(canonicalIp);
   if (trustedProxies.includes(null)) {
     throw new Error("TRADER_TRUSTED_PROXIES must contain exact IP addresses");
   }
 
-  const sessionFile = production
-    ? required(env, "TRADER_SESSION_FILE")
-    : (env.TRADER_SESSION_FILE ??
-      path.join(projectRoot, "output", "trader-state", "session.sqlite"));
+  const sessionFile =
+    stateStore === "postgres"
+      ? undefined
+      : production
+        ? required(env, "TRADER_SESSION_FILE")
+        : (env.TRADER_SESSION_FILE ??
+          path.join(projectRoot, "output", "trader-state", "session.sqlite"));
   if (
+    stateStore !== "postgres" &&
     !path.isAbsolute(sessionFile) &&
     (production || sessionFile !== ":memory:")
   ) {
@@ -133,6 +150,8 @@ function loadSecurityConfig(env, production) {
 
   return {
     production,
+    stateStore,
+    ingress,
     allowedOrigins,
     trustedProxies,
     ibkrClientIp,
@@ -335,6 +354,7 @@ export async function loadConfig({
     "TRADER_SMTP_CONFIG_FILE",
     "TRADER_AGM_MAIL_CONFIG_FILE",
     "SUPABASE_DB_URL",
+    "TRADER_STATE_DATABASE_URL",
   ];
   if (production && localOverrides.some((name) => env[name] !== undefined)) {
     throw new Error(
@@ -361,6 +381,20 @@ export async function loadConfig({
         ? secretVersion(env, "TRADER_DATABASE_SECRET_VERSION", projectId)
         : `projects/${projectId}/secrets/SUPABASE_DB_URL/versions/latest`
       : null;
+  const stateResource =
+    security.stateStore === "postgres"
+      ? production || env.TRADER_STATE_DATABASE_SECRET_VERSION
+        ? secretVersion(env, "TRADER_STATE_DATABASE_SECRET_VERSION", projectId)
+        : `projects/${projectId}/secrets/WHITELABEL_TRADER_DB_URL/versions/latest`
+      : null;
+  const stateProjectRef =
+    security.stateStore === "postgres"
+      ? production
+        ? required(env, "TRADER_STATE_PROJECT_REF")
+        : (env.TRADER_STATE_PROJECT_REF ?? "xpjvzyflcwklabsppsrf")
+      : undefined;
+  if (stateProjectRef && !/^[a-z]{20}$/.test(stateProjectRef))
+    throw new Error("Invalid TRADER_STATE_PROJECT_REF");
   const defaultAgmMail =
     !production &&
     !env.TRADER_SMTP_SECRET_VERSION &&
@@ -444,6 +478,29 @@ export async function loadConfig({
     }
     accountDatabase = { connectionString };
   }
+  let stateDatabase;
+  if (stateResource) {
+    const connectionString =
+      env.TRADER_STATE_DATABASE_URL ||
+      (await readSecret(
+        secretManager,
+        stateResource,
+        "Whitelabel state database",
+      ));
+    try {
+      const url = new URL(connectionString);
+      if (
+        !["postgres:", "postgresql:"].includes(url.protocol) ||
+        !url.hostname ||
+        !url.username ||
+        !url.password
+      )
+        throw new Error("Invalid URL");
+    } catch {
+      throw new Error("Invalid Whitelabel state database configuration");
+    }
+    stateDatabase = { connectionString, projectRef: stateProjectRef };
+  }
   const smtp = validateSmtp(
     await readJsonConfig(
       env,
@@ -474,6 +531,10 @@ export async function loadConfig({
     credentials: { [fdMasterAccount]: { clientId, keyId } },
     accountLinks,
     accountDatabase,
+    stateDatabase,
+    webRoot: env.TRADER_WEB_ROOT
+      ? path.resolve(projectRoot, env.TRADER_WEB_ROOT)
+      : undefined,
     smtp,
     agmMail,
     security,

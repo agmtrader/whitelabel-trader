@@ -1,4 +1,5 @@
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -13,6 +14,9 @@ import { createLoginChallenges } from "./loginChallenges.mjs";
 import { createAgmLoginMailer, createLoginMailer } from "./loginMailer.mjs";
 import { createRequestSecurity, readJson } from "./security.mjs";
 import { createSessionStore } from "./sessionStore.mjs";
+import { createDatabaseState } from "./databaseState.mjs";
+import { createDatabaseLoginChallenges } from "./databaseLoginChallenges.mjs";
+import { createWebHandler } from "../scripts/web-server.mjs";
 import { readPortfolio, unavailable } from "./portfolio.mjs";
 import { createOrderWorkflow, exactBody } from "./orders.mjs";
 
@@ -20,6 +24,8 @@ const prefix = "/accounts/ibkr";
 const appSessionPath = "/auth/session";
 const challengePath = "/auth/challenge";
 const messages = {
+  STATE_STORE_UNAVAILABLE:
+    "El almacenamiento de la app no está disponible. Intentá de nuevo en unos minutos.",
   INVALID_LOGIN_CODE:
     "El código es incorrecto o venció. Revisalo o solicitá otro.",
   INVALID_USERNAME: "Ingresá un usuario IBKR válido.",
@@ -163,6 +169,8 @@ export function createTraderServer(
   config,
   {
     createBroker = () => new IBKRTradingAPI(config),
+    sessionStore,
+    serveWeb,
     sendLoginCode = config.agmMail
       ? createAgmLoginMailer(config.agmMail)
       : config.smtp
@@ -185,36 +193,48 @@ export function createTraderServer(
   if (config.security.production && !sendLoginCode) {
     throw new Error("Production requires email delivery");
   }
-  const loginChallenges = createLoginChallenges({
+  if (config.stateDatabase && !sessionStore)
+    throw new Error("PostgreSQL state must be initialized before the server");
+  const sessions =
+    sessionStore ??
+    createSessionStore({
+      filename: config.security.sessionFile,
+      idleMs: config.security.sessionIdleMs,
+      absoluteMs: config.security.sessionAbsoluteMs,
+      now,
+    });
+  const loginOptions = {
     findAccount: accountAccess.findAccount,
     sendLoginCode,
     onDeliveryError: () => log("login_email_delivery_failed"),
     now,
-  });
+  };
+  const loginChallenges = sessions.durable
+    ? createDatabaseLoginChallenges({ ...loginOptions, state: sessions })
+    : createLoginChallenges(loginOptions);
   const security = createRequestSecurity(config.security, { now });
-  const sessions = createSessionStore({
-    filename: config.security.sessionFile,
-    idleMs: config.security.sessionIdleMs,
-    absoluteMs: config.security.sessionAbsoluteMs,
-    now,
-  });
+  const instanceId = randomUUID();
   const brokerages = new Map();
   const lifecycle = new Map();
   const orderWritesEnabled =
-    config.orderWritesEnabled ?? config.security.sessionFile !== ":memory:";
+    config.orderWritesEnabled ??
+    (sessions.durable === true || config.security.sessionFile !== ":memory:");
   const orders = createOrderWorkflow(sessions.orders, {
     now,
     writesEnabled: orderWritesEnabled,
-    assertAuthorized(user, client) {
-      assertActive(user);
+    async assertAuthorized(user, client) {
+      await assertActive(user);
+      await assertBrokerOwner(user);
       if (brokerages.get(user.link.subject)?.client !== client)
         throw failure(409, "BROKER_RECONNECT");
     },
   });
 
-  function serialize(subject, operation) {
-    const pending = (lifecycle.get(subject) ?? Promise.resolve()).then(
-      operation,
+  function serialize(subject, operation, scope) {
+    const pending = (lifecycle.get(subject) ?? Promise.resolve()).then(() =>
+      scope && sessions.withLock
+        ? sessions.withLock(scope, operation)
+        : operation(),
     );
     const settled = pending.catch(() => {});
     lifecycle.set(subject, settled);
@@ -238,29 +258,48 @@ export function createTraderServer(
     const brokerage = brokerages.get(subject);
     if (!brokerage) return Promise.resolve(true);
     brokerages.delete(subject);
-    orders.invalidateSession(brokerage.link);
-    const result = remoteLogout(brokerage.client);
-    // Revocation and logout do not wait behind a hung account read. Future
-    // connections still wait for the old client to finish logging out.
+    const cleanup = async () => {
+      if (
+        sessions.releaseBrokerage &&
+        !(await sessions.releaseBrokerage(
+          brokerage.link.tradingKey,
+          instanceId,
+        ))
+      )
+        return true;
+      await orders.invalidateSession(brokerage.link);
+      return remoteLogout(brokerage.client);
+    };
+    const result = (
+      sessions.withLock
+        ? sessions.withLock(brokerage.link.tradingKey, cleanup)
+        : cleanup()
+    ).catch(() => {
+      log("broker_cleanup_failed");
+      return false;
+    });
+    // Revoke immediately; future local connections still await remote cleanup.
     void serialize(subject, () => result);
     return result;
   }
 
-  function clearExpiredBrokerages() {
-    sessions.prune();
+  async function clearExpiredBrokerages() {
+    await sessions.prune();
     for (const [subject, brokerage] of brokerages) {
-      if (!sessions.isActive(brokerage.sessionId))
+      if (!(await sessions.isActive(brokerage.sessionId)))
         void discardBrokerage(subject);
     }
   }
-
+  let cleaning = false;
   const timer = setInterval(
     () => {
-      try {
-        clearExpiredBrokerages();
-      } catch {
-        log("session_cleanup_failed");
-      }
+      if (cleaning) return;
+      cleaning = true;
+      void clearExpiredBrokerages()
+        .catch(() => log("session_cleanup_failed"))
+        .finally(() => {
+          cleaning = false;
+        });
     },
     Math.min(60_000, config.security.sessionIdleMs),
   );
@@ -268,20 +307,28 @@ export function createTraderServer(
 
   async function requireUser(request, signingOut) {
     const token = request.headers["x-trader-session"];
-    const session = sessions.get(token, { touch: false });
+    const session = await sessions.get(token, { touch: false });
     const link = session && (await accountAccess.getLink(session.userId));
     if (!link) {
       if (signingOut) security.checkRate(request);
-      if (session) sessions.revoke(token);
+      if (session) await sessions.revoke(token);
       throw failure(401, "APP_SESSION_REQUIRED");
     }
     if (!signingOut) security.checkUserRate(link.userId);
     return { token, sessionId: session.id, link };
   }
 
-  function assertActive(user) {
-    if (!sessions.isActive(user.sessionId))
+  async function assertActive(user) {
+    if (!(await sessions.isActive(user.sessionId)))
       throw failure(401, "APP_SESSION_REQUIRED");
+  }
+
+  async function assertBrokerOwner(user) {
+    if (
+      sessions.ownsBrokerage &&
+      !(await sessions.ownsBrokerage(user.link.tradingKey, instanceId))
+    )
+      throw failure(409, "BROKER_RECONNECT");
   }
 
   function handleBrokerError(error, user) {
@@ -297,62 +344,81 @@ export function createTraderServer(
   async function connectBrokerage(request, user) {
     const { link, sessionId } = user;
     const peer = config.security.ibkrClientIp || security.getClientIp(request);
-    return serialize(link.subject, async () => {
-      assertActive(user);
-      const existing = brokerages.get(link.subject);
-      if (existing?.sessionId === sessionId) return existing.account;
+    return serialize(
+      link.subject,
+      async () => {
+        await assertActive(user);
+        const existing = brokerages.get(link.subject);
+        if (
+          existing?.sessionId === sessionId &&
+          (!sessions.ownsBrokerage ||
+            (await sessions.ownsBrokerage(link.tradingKey, instanceId)))
+        )
+          return existing.account;
+        brokerages.delete(link.subject);
 
-      const client = createBroker();
-      let ssoCreated = false;
-      let stage = "client_address";
-      try {
-        const ip = await resolveBrokerIp(peer);
-        assertActive(user);
-        stage = "sso";
-        await client.createSsoSession(link.ibkrUsername, ip);
-        ssoCreated = true;
-        assertActive(user);
-        stage = "initialize";
-        await client.initializeBrokerageSession();
-        stage = "status";
-        const status = await client.tickle();
-        if (!isBrokerageReady(status))
-          throw failure(
-            409,
-            status.competing ? "BROKER_COMPETING" : "BROKER_RECONNECT",
-          );
-        stage = "accounts";
-        const account = {
-          ...ownedAccount(await client.getBrokerageAccounts(), link.accountId),
-          username: link.ibkrUsername,
-        };
-        assertActive(user);
-        brokerages.set(link.subject, { sessionId, client, account, link });
-        return account;
-      } catch (error) {
-        log("broker_connect_failed", {
-          stage,
-          statusCode: error?.statusCode,
-        });
-        if (ssoCreated) await remoteLogout(client);
-        if (Object.hasOwn(messages, error?.code)) throw error;
-        handleBrokerError(error, user);
-      }
-    });
+        const client = createBroker();
+        let ssoCreated = false;
+        let claimed = false;
+        let stage = "client_address";
+        try {
+          const ip = await resolveBrokerIp(peer);
+          await assertActive(user);
+          stage = "sso";
+          await sessions.claimBrokerage?.(link.tradingKey, instanceId);
+          claimed = true;
+          await client.createSsoSession(link.ibkrUsername, ip);
+          ssoCreated = true;
+          await assertActive(user);
+          stage = "initialize";
+          await client.initializeBrokerageSession();
+          stage = "status";
+          const status = await client.tickle();
+          if (!isBrokerageReady(status))
+            throw failure(
+              409,
+              status.competing ? "BROKER_COMPETING" : "BROKER_RECONNECT",
+            );
+          stage = "accounts";
+          const account = {
+            ...ownedAccount(
+              await client.getBrokerageAccounts(),
+              link.accountId,
+            ),
+            username: link.ibkrUsername,
+          };
+          await assertActive(user);
+          brokerages.set(link.subject, { sessionId, client, account, link });
+          return account;
+        } catch (error) {
+          log("broker_connect_failed", {
+            stage,
+            statusCode: error?.statusCode,
+          });
+          if (ssoCreated) await remoteLogout(client);
+          if (claimed)
+            await sessions.releaseBrokerage?.(link.tradingKey, instanceId);
+          if (Object.hasOwn(messages, error?.code)) throw error;
+          handleBrokerError(error, user);
+        }
+      },
+      link.tradingKey,
+    );
   }
 
   async function runWithBrokerage(user, operation, allowWarning) {
-    assertActive(user);
+    await assertActive(user);
+    await assertBrokerOwner(user);
     const brokerage = brokerages.get(user.link.subject);
     if (brokerage?.sessionId !== user.sessionId)
       throw failure(409, "BROKER_RECONNECT");
-    if (!allowWarning && orders.pendingWarning(user.link))
+    if (!allowWarning && (await orders.pendingWarning(user.link)))
       throw failure(409, "ORDER_CONFIRMATION_PENDING");
     let payload;
     try {
       payload = await operation(brokerage.client, user.link.accountId);
     } catch (error) {
-      assertActive(user);
+      await assertActive(user);
       if (
         error?.code === "ACCOUNT_MISMATCH" &&
         brokerages.get(user.link.subject) === brokerage
@@ -365,15 +431,17 @@ export function createTraderServer(
         handleBrokerError(error, user);
       throw failure(409, "BROKER_RECONNECT");
     }
-    assertActive(user);
+    await assertActive(user);
     if (brokerages.get(user.link.subject) !== brokerage)
       throw failure(409, "BROKER_RECONNECT");
     return payload;
   }
 
   function withBrokerage(user, operation, allowWarning = false) {
-    return serialize(user.link.subject, () =>
-      runWithBrokerage(user, operation, allowWarning),
+    return serialize(
+      user.link.subject,
+      () => runWithBrokerage(user, operation, allowWarning),
+      user.link.tradingKey,
     );
   }
 
@@ -507,6 +575,17 @@ export function createTraderServer(
     let event = "unknown";
     try {
       const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+        url.pathname = url.pathname.slice(4) || "/";
+      } else if (
+        serveWeb &&
+        url.pathname !== "/health" &&
+        !url.pathname.startsWith("/auth/") &&
+        !url.pathname.startsWith(prefix)
+      ) {
+        await serveWeb(request, response);
+        return;
+      }
       security.checkOrigin(request, response);
       if (request.method === "GET" && url.pathname === "/health") {
         json(response, 200, { ok: true });
@@ -543,7 +622,7 @@ export function createTraderServer(
           await readJson(request, config.security.maxBodyBytes),
           ["challengeId", "code"],
         );
-        const challengedLink = loginChallenges.consume(
+        const challengedLink = await loginChallenges.consume(
           body.challengeId,
           body.code,
         );
@@ -554,16 +633,16 @@ export function createTraderServer(
           ));
         if (!link || link.subject !== challengedLink.subject)
           throw failure(401, "INVALID_LOGIN_CODE");
-        sessions.revokeUser(link.subject);
+        await sessions.revokeUser(link.subject);
         discardBrokerage(link.subject);
-        const { token } = sessions.create(link.subject);
+        const { token } = await sessions.create(link.subject);
         json(response, 200, { sessionId: token });
         return;
       }
 
       const user = await requireUser(request, signingOut);
       if (signingOut) {
-        sessions.revoke(user.token);
+        await sessions.revoke(user.token);
         const confirmed = await discardBrokerage(user.link.subject);
         json(
           response,
@@ -577,7 +656,7 @@ export function createTraderServer(
         "GET /sso/status",
         "GET /marketdata/snapshot",
       ].includes(route.key);
-      if (!background && !sessions.get(user.token))
+      if (!background && !(await sessions.get(user.token)))
         throw failure(401, "APP_SESSION_REQUIRED");
       if (route === "connect") {
         requireKeys(await readJson(request, config.security.maxBodyBytes), []);
@@ -686,7 +765,9 @@ export function createTraderServer(
   );
   server.on("close", () => {
     clearInterval(timer);
-    sessions.close();
+    void Promise.resolve(sessions.close()).catch(() =>
+      log("state_store_close_failed"),
+    );
     void accountAccess
       .close?.()
       .catch(() => log("account_directory_close_failed"));
@@ -697,7 +778,22 @@ export function createTraderServer(
 export async function startServer() {
   const { loadConfig } = await import("./config.mjs");
   const config = await loadConfig();
-  const server = createTraderServer(config);
+  const sessionStore = config.stateDatabase
+    ? await createDatabaseState(config.stateDatabase, {
+        idleMs: config.security.sessionIdleMs,
+        absoluteMs: config.security.sessionAbsoluteMs,
+      })
+    : undefined;
+  let server;
+  try {
+    const serveWeb = config.webRoot
+      ? await createWebHandler({ root: config.webRoot })
+      : undefined;
+    server = createTraderServer(config, { sessionStore, serveWeb });
+  } catch (error) {
+    await sessionStore?.close();
+    throw error;
+  }
   try {
     await new Promise((resolve, reject) => {
       server.once("error", reject);

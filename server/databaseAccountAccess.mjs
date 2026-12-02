@@ -1,6 +1,4 @@
-import { Pool } from "pg";
-import { readFileSync } from "node:fs";
-import { rootCertificates } from "node:tls";
+import { createDatabasePool } from "./databasePool.mjs";
 import {
   createAccountAccess,
   normalizeEmail,
@@ -59,37 +57,7 @@ function accountLink(rows) {
 
 export function createDatabaseAccountAccess(config, { pool } = {}) {
   if (!pool) {
-    const url = new URL(config.connectionString);
-    // Explicit TLS settings must survive node-postgres URL parsing.
-    for (const key of ["sslmode", "sslcert", "sslkey", "sslrootcert"])
-      url.searchParams.delete(key);
-    if (url.hostname.endsWith(".pooler.supabase.com") && url.port === "5432")
-      url.port = "6543";
-    const ssl = { rejectUnauthorized: true };
-    if (
-      url.hostname.endsWith(".supabase.com") ||
-      url.hostname.endsWith(".supabase.co")
-    ) {
-      // Public root downloaded from Supabase's official certificate endpoint.
-      ssl.ca = [
-        ...rootCertificates,
-        readFileSync(
-          new URL("./certs/supabase-prod-ca-2021.crt", import.meta.url),
-          "utf8",
-        ),
-      ];
-    }
-    pool = new Pool({
-      connectionString: url.toString(),
-      ssl,
-      max: 2,
-      connectionTimeoutMillis: 5_000,
-      statement_timeout: 5_000,
-      idleTimeoutMillis: 10_000,
-      allowExitOnIdle: true,
-      application_name: "agm-trader-login",
-    });
-    pool.on("error", () => {});
+    pool = createDatabasePool(config);
   }
 
   async function lookup(predicate, value) {

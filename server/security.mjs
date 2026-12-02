@@ -61,6 +61,9 @@ function createRateLimit(limit, now) {
 export function createRequestSecurity(config, { now = Date.now } = {}) {
   const origins = new Set(config.allowedOrigins);
   const trustedProxies = new Set(config.trustedProxies);
+  // Only explicit Cloud Run configuration may trust the platform-managed hop.
+  // The container port is reached through Cloud Run ingress, never directly.
+  const platformIngress = config.production && config.ingress === "cloud-run";
   const limitIp = createRateLimit(config.requestRatePerMinute, now);
   const limitLogin = createRateLimit(config.loginRatePerMinute, now);
   const limitUser = createRateLimit(config.requestRatePerMinute, now);
@@ -68,7 +71,7 @@ export function createRequestSecurity(config, { now = Date.now } = {}) {
   function getClientIp(request) {
     const peer = canonicalIp(request.socket.remoteAddress);
     if (!peer) throw httpError(400, "Unknown client address");
-    if (!trustedProxies.has(peer)) return peer;
+    if (!platformIngress && !trustedProxies.has(peer)) return peer;
 
     // A trusted ingress must append the actual connecting client address last.
     const forwarded = request.headers["x-forwarded-for"];
@@ -86,7 +89,7 @@ export function createRequestSecurity(config, { now = Date.now } = {}) {
       if (!config.production) return;
       const peer = canonicalIp(request.socket.remoteAddress);
       if (
-        !trustedProxies.has(peer) ||
+        (!platformIngress && !trustedProxies.has(peer)) ||
         request.headers["x-forwarded-proto"] !== "https"
       ) {
         throw httpError(403, "HTTPS ingress required");

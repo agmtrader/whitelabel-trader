@@ -21,8 +21,8 @@ test("uses one scoped token and sends only the verified address and code", async
   });
 
   await Promise.all([
-    mailer("first@example.test", "00123456"),
-    mailer("second@example.test", "12345678"),
+    mailer("first@example.test", "001234"),
+    mailer("second@example.test", "123456"),
   ]);
   assert.equal(requests.length, 3);
   const [login, ...sends] = requests;
@@ -41,8 +41,8 @@ test("uses one scoped token and sends only the verified address and code", async
   assert.deepEqual(
     sends.map(({ body }) => body),
     [
-      { email: "first@example.test", code: "00123456" },
-      { email: "second@example.test", code: "12345678" },
+      { email: "first@example.test", code: "001234" },
+      { email: "second@example.test", code: "123456" },
     ],
   );
 });
@@ -63,11 +63,11 @@ test("a rejected send is attempted once and the next code gets a fresh token", a
         : Response.json({ accepted: true });
     },
   });
-  await assert.rejects(mailer("customer@example.test", "12345678"), {
+  await assert.rejects(mailer("customer@example.test", "123456"), {
     message: "AGM login email was not accepted",
   });
   assert.equal(sends, 1);
-  await mailer("customer@example.test", "12345679");
+  await mailer("customer@example.test", "123457");
   assert.equal(logins, 2);
   assert.equal(sends, 2);
 });

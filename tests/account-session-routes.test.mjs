@@ -106,7 +106,7 @@ test("database usernames receive codes without enrollment, including accounts ad
       continue;
     }
     const email = username === bobUsername ? bobEmail : aliceEmail;
-    assert.match(api.inbox.get(email), /^\d{8}$/);
+    assert.match(api.inbox.get(email), /^\d{6}$/);
     const signedIn = await api.verify(challengeId, api.inbox.get(email));
     assert.equal(signedIn.status, 200);
     const { sessionId } = await signedIn.json();
@@ -305,7 +305,7 @@ async function listen(t, config, deps) {
     assert.equal(issued.status, 202);
     assert.equal(issued.headers.get("cache-control"), "no-store");
     const { challengeId } = await issued.json();
-    assert.match(inbox.get(email), /^\d{8}$/);
+    assert.match(inbox.get(email), /^\d{6}$/);
     const response = await verify(challengeId, inbox.get(email));
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -709,14 +709,14 @@ test("username challenges deliver only to the verified email and disclose no acc
   assert.match(unknown.challengeId, /^[A-Za-z0-9_-]{43}$/);
   assert.deepEqual([...inbox.keys()], [aliceEmail]);
   const code = inbox.get(aliceEmail);
-  assert.match(code, /^\d{8}$/);
+  assert.match(code, /^\d{6}$/);
   assert.deepEqual(fixture.calls, []);
   await assertError(
     await verify(unknown.challengeId, code),
     401,
     "INVALID_LOGIN_CODE",
   );
-  const wrong = code === "00000000" ? "00000001" : "00000000";
+  const wrong = code === "000000" ? "000001" : "000000";
   await assertError(
     await verify(known.challengeId, wrong),
     401,
@@ -758,7 +758,7 @@ test("login codes expire, stop after five misses, and are replaced by resend", a
     401,
     "INVALID_LOGIN_CODE",
   );
-  const wrong = resent.code === "00000000" ? "00000001" : "00000000";
+  const wrong = resent.code === "000000" ? "000001" : "000000";
   for (let attempt = 0; attempt < 5; attempt++) {
     await assertError(
       await verify(resent.challengeId, wrong),

@@ -1,24 +1,34 @@
-# Trader API on Cloud Run
+# Trader PWA and API on one Cloud Run service
 
-The deployment target is Cloud Run, following the AGM dashboard pattern: GitHub Actions authenticates with the deployment service-account key, submits a repository Cloud Build configuration, and Cloud Build builds/pushes the container image for Cloud Run. No VM, Caddy, systemd, or Compute Engine deployment is included.
+The root `Dockerfile` builds the Expo PWA and includes the Trader API in one runtime image. One Node.js process listens on `0.0.0.0:$PORT`, serves the PWA, and handles `/api/auth/*` and `/api/accounts/ibkr/*`. The web build uses `EXPO_PUBLIC_TRADER_API_BASE_URL=/api`, so all customer requests use the app's own HTTPS origin. There is no separate Trader API service or API domain to configure.
 
-The backend container is `server/Dockerfile`. It runs Node.js 24, listens on `0.0.0.0`, and uses Cloud Run's `PORT`. `server/cloudbuild.yaml` builds and publishes this image separately from the PWA. The backend's dedicated ignore files keep private credentials and local environment files out of the upload.
+The GitHub **Compile Check → Trigger Cloud Build → Cloud Run** pipeline deploys this combined image as `agm-trader-pwa`. The daily refresh uses its current immutable image and preserves backend configuration. The runtime contains only backend dependencies and the static web export; build tools remain in the build stage.
 
-From the repository root, after the Trader build account has its permissions:
+## Database ownership
 
-```sh
-gcloud builds submit . \
-  --project=agm-datalake \
-  --config=server/cloudbuild.yaml \
-  --gcs-source-staging-dir=gs://agm-datalake_cloudbuild/source \
-  --ignore-file=server/.gcloudignore \
-  --service-account=projects/agm-datalake/serviceAccounts/agm-trader-build@agm-datalake.iam.gserviceaccount.com \
-  --substitutions=_IMAGE_TAG=YOUR_RELEASE_SHA \
-  --quiet
-```
+- **AGM Database**, project `wfpjtkifugvwghfifevc`: existing customer account/contact records. Trader's account directory performs SELECT queries only.
+- **AGM Whitelabel**, project `xpjvzyflcwklabsppsrf`: persistent app sessions, six-digit login challenges, recipient resend limits, order intents/events, and brokerage ownership leases.
+- **IBKR**: balances, positions, market data, actual broker orders and executions. App order records retain the confirmation/reference/recovery information needed to reconcile a submission; they do not replace IBKR's records.
 
-The API image is published as `us-central1-docker.pkg.dev/agm-datalake/cloud-run-source-deploy/agm-trader-api:YOUR_RELEASE_SHA`. This build configuration publishes an image; it does not yet deploy a production trading API.
+The schema is versioned in `supabase/migrations/20261202191318_whitelabel_app_state.sql`. Every table follows AGM's standard model order: `id uuid`, `created text`, `updated text`, then domain columns. Audit dates use UTC `YYYYMMDDHHMMSS`. Expiration fields are explicitly Unix milliseconds so idle/absolute deadlines remain exact. Tables use singular snake_case names and JSONB for structured order intent data.
 
-Before enabling the backend on Cloud Run, configure its Secret Manager identity and required production settings from [account access](account-access.md#hosted-configuration), its exact trusted ingress behavior, and durable session/order storage. The current application stores that state in an exclusive local SQLite database. Cloud Run's local filesystem is temporary, so copying the dashboard's stateless deployment command alone does not preserve these records. A Cloud Run-compatible durable state adapter is still required before production order submission; this change does not claim that adapter is implemented.
+The `whitelabel_app` database role has DML access only to these app tables, with RLS policies restricted to that role. It has no schema administration or RLS bypass. `anon` and `authenticated` receive no table access. Its connection is held only in the `WHITELABEL_TRADER_DB_URL` Google Secret Manager secret. Credential setup is separate from the schema migration; no password is committed to source.
 
-The selected API hostname is `trader-api.agmtechnology.com`. Configure its Cloud Run custom-domain mapping after the API is ready. Preserve existing AGM domain mappings. Confirm DNS/TLS and `/health`, then complete the existing login, ownership and authorized paper-order acceptance. The PWA can be deployed for phone installation independently; it cannot authenticate or trade until the API is operational.
+## Runtime configuration
+
+The root Cloud Build configuration supplies production settings and the existing IBKR FD identity. The runtime identity is `agm-trader-web@agm-datalake.iam.gserviceaccount.com`, with Secret Accessor on exactly:
+
+- `WHITELABEL_TRADER_DB_URL` — new app state database.
+- `SUPABASE_DB_URL` — existing customer directory database.
+- `TRADER_AGM_MAIL_CREDENTIALS` — existing scoped login email transport.
+- `IBKR_ACCOUNT_MANAGEMENT_PRIVATE_KEY` — existing signing key.
+
+`TRADER_STATE_STORE=postgres` and `TRADER_STATE_PROJECT_REF=xpjvzyflcwklabsppsrf` prevent a Cloud Run launch with ephemeral SQLite and prevent state writes being pointed at the main database. `TRADER_STATE_DATABASE_SECRET_VERSION` selects the connection secret. Startup checks the app schema before accepting HTTP traffic; it never creates tables.
+
+`TRADER_INGRESS=cloud-run` is accepted only in production with Cloud Run's service/revision environment. HTTPS and exact allowed origins remain required for API requests. The service uses Cloud Run's managed ingress forwarding; externally supplied leftmost forwarded addresses are not trusted.
+
+One warm instance, a service maximum of one, session affinity, and continuously allocated CPU support the process-local IBKR clients and email delivery after the challenge response. PostgreSQL advisory transaction locks serialize each account across revision overlap. Committed order intent/audit writes occur before broker submission. A shared lease prevents a retired process from using or logging out another process's IBKR connection. Provider credentials remain in memory; a backend restart requires reconnecting to IBKR.
+
+## Acceptance
+
+Verify `/app/home`, the PWA manifest/icons, `/api/health`, allowed-origin preflight, protected routes without a session, six-digit code delivery and one-time verification, logout, expiry, and reconnect. Confirm session/challenge/order records survive process restart and that a submission timeout is reconciled before any retry. Physical-phone checks and explicitly authorized IBKR paper-order acceptance remain separate from compilation and storage tests.
