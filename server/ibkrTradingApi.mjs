@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
 import { Buffer } from "node:buffer";
+import {
+  finishIbkrRequest,
+  ibkrDiagnostic,
+  startIbkrRequest,
+} from "./ibkrDiagnostics.mjs";
 
 import {
   MarketDataField,
@@ -57,6 +62,7 @@ export class IBKRTradingAPI {
   }
 
   async fetchTrading(url, init = {}) {
+    const queuedAt = Date.now();
     const path = new URL(url).pathname.replace(/^\/v1\/api/, "");
     const spacing =
       {
@@ -92,12 +98,16 @@ export class IBKRTradingAPI {
     });
     this.requestStartQueue = endpointTurn.catch(() => undefined);
     await endpointTurn;
+    const diagnostic = startIbkrRequest(url, init, queuedAt);
     try {
-      return await fetch(url, {
+      const response = await fetch(url, {
         ...init,
         signal: init.signal || AbortSignal.timeout(25_000),
       });
+      await finishIbkrRequest(diagnostic, response);
+      return response;
     } catch (caught) {
+      await finishIbkrRequest(diagnostic, undefined, caught);
       const timedOut = ["TimeoutError", "AbortError"].includes(caught?.name);
       const code = caught?.cause?.code;
       throw Object.assign(
@@ -238,6 +248,13 @@ export class IBKRTradingAPI {
     }
 
     const data = await response.json();
+    ibkrDiagnostic("ibkr_oauth_token_checked", {
+      tokenPresent:
+        typeof data?.access_token === "string" && Boolean(data.access_token),
+      lifetimeValid:
+        Number.isFinite(Number(data?.expires_in)) &&
+        Number(data.expires_in) > 0,
+    });
     if (
       typeof data?.access_token !== "string" ||
       !data.access_token ||
@@ -291,6 +308,11 @@ export class IBKRTradingAPI {
     }
 
     const data = await response.json();
+    ibkrDiagnostic("ibkr_sso_token_checked", {
+      tokenPresent:
+        typeof data?.access_token === "string" && Boolean(data.access_token),
+      ...(typeof data?.active === "boolean" ? { active: data.active } : {}),
+    });
     if (typeof data?.access_token !== "string" || !data.access_token) {
       throw Object.assign(new Error("Invalid IBKR SSO response"), {
         statusCode: 502,
@@ -324,6 +346,14 @@ export class IBKRTradingAPI {
     }
 
     const result = await response.json();
+    ibkrDiagnostic("ibkr_initialization_checked", {
+      authenticated: result?.authenticated === true,
+      connected: result?.connected === true,
+      competing: result?.competing === true,
+      ...(typeof result?.established === "boolean"
+        ? { established: result.established }
+        : {}),
+    });
     await sleep(2000);
     await this.getBrokerageAccounts();
     this.snapshotPrimedAt.clear();

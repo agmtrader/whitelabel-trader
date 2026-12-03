@@ -33,4 +33,17 @@ One warm instance, a service maximum of one, session affinity, and continuously 
 
 ## Acceptance
 
+### Connection diagnostics
+
+Production automatically emits structured connection diagnostics with `diagnosticsVersion: 1`. Every attempt has a server-generated `requestId`, also returned in the `X-Trader-Request-Id` response header. Events include the serving revision/process, serialized connection wait, IP discovery/cache age, SSO binding, ownership-lease acquisition, OAuth/SSO requests, brokerage initialization, readiness flags, account-count/ownership checks and cleanup. Provider events record only fixed handshake endpoint paths, status, timings, authorization/cookie presence, response format, provider clock skew and a bounded error category. IP addresses use keyed per-process fingerprints; matching fingerprints can be compared only within the same running process. No credentials, usernames, account numbers, email addresses, codes, raw headers or provider response text are logged. No diagnostic provider retries or brokerage actions are added.
+
+After deploying, reproduce once through the live app and collect the last 15 minutes of logs:
+
+```sh
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="agm-trader-pwa" AND jsonPayload.service="trader-server"' \
+  --project=agm-datalake --freshness=15m --limit=1000 --order=asc --format=json
+```
+
+Share the JSON events for `broker_connect_started` through `trader_request_completed`, including any `ibkr_response`, `ibkr_request_failed`, `broker_connect_diagnostic_failed` and cleanup events with that request ID. If `broker_connect_started` with version 1 is absent, first confirm the deployed revision includes this instrumentation. IP discovery describes the address observed by ipify; it cannot prove which source address IBKR saw. Cookie-presence flags expose whether affinity cookies were issued or sent, without retaining their values. Error text is classified from at most 4 KiB with a 500 ms diagnostic read limit; `unclassified` or `read_timeout` means that evidence remains unavailable rather than that authentication succeeded.
+
 Verify `/app/home`, the PWA manifest/icons, `/api/health`, allowed-origin preflight, protected routes without a session, six-digit code delivery and one-time verification, logout, expiry, and reconnect. Confirm session/challenge/order records survive process restart and that a submission timeout is reconciled before any retry. Physical-phone checks and explicitly authorized IBKR paper-order acceptance remain separate from compilation and storage tests.

@@ -9,6 +9,12 @@ import {
 } from "./accountAccess.mjs";
 import { IBKRTradingAPI } from "./ibkrTradingApi.mjs";
 import { createIbkrClientIpResolver } from "./ibkrClientIp.mjs";
+import {
+  diagnosticAddress,
+  diagnosticFailure,
+  ibkrDiagnostic,
+  withIbkrDiagnostics,
+} from "./ibkrDiagnostics.mjs";
 import { createDatabaseAccountAccess } from "./databaseAccountAccess.mjs";
 import { createLoginChallenges } from "./loginChallenges.mjs";
 import { createAgmLoginMailer, createLoginMailer } from "./loginMailer.mjs";
@@ -213,6 +219,8 @@ export function createTraderServer(
     ? createDatabaseLoginChallenges({ ...loginOptions, state: sessions })
     : createLoginChallenges(loginOptions);
   const security = createRequestSecurity(config.security, { now });
+  const diagnosticsEnabled =
+    config.security.ibkrDiagnostics ?? config.security.production;
   const instanceId = randomUUID();
   const brokerages = new Map();
   const lifecycle = new Map();
@@ -245,10 +253,16 @@ export function createTraderServer(
   }
 
   async function remoteLogout(client) {
+    ibkrDiagnostic("broker_cleanup_started");
     try {
       await client.logout();
+      ibkrDiagnostic("broker_cleanup_completed", { success: true });
       return true;
     } catch (error) {
+      ibkrDiagnostic("broker_cleanup_completed", {
+        success: false,
+        ...diagnosticFailure(error),
+      });
       log("broker_logout_failed", { upstreamStatus: error?.statusCode });
       return false;
     }
@@ -344,60 +358,132 @@ export function createTraderServer(
   async function connectBrokerage(request, user) {
     const { link, sessionId } = user;
     const peer = config.security.ibkrClientIp || security.getClientIp(request);
+    const startedAt = Date.now();
+    ibkrDiagnostic("broker_connect_started", {
+      diagnosticsVersion: 1,
+      production: config.security.production,
+      ingress: config.security.ingress,
+      incomingAddress: diagnosticAddress(peer),
+      forwardedAddressPresent:
+        typeof request.headers["x-forwarded-for"] === "string",
+      forwardedAddressCount:
+        typeof request.headers["x-forwarded-for"] === "string"
+          ? request.headers["x-forwarded-for"].split(",").length
+          : 0,
+      existingConnection: brokerages.has(link.subject),
+      ownershipLeaseEnabled: Boolean(sessions.claimBrokerage),
+      subjectQueueBusy: lifecycle.has(link.subject),
+    });
     return serialize(
       link.subject,
       async () => {
+        ibkrDiagnostic("broker_connect_dequeued", {
+          queueMs: Date.now() - startedAt,
+        });
         await assertActive(user);
         const existing = brokerages.get(link.subject);
         if (
           existing?.sessionId === sessionId &&
           (!sessions.ownsBrokerage ||
             (await sessions.ownsBrokerage(link.tradingKey, instanceId)))
-        )
+        ) {
+          ibkrDiagnostic("broker_connect_completed", {
+            reused: true,
+            durationMs: Date.now() - startedAt,
+          });
           return existing.account;
+        }
         brokerages.delete(link.subject);
 
         const client = createBroker();
         let ssoCreated = false;
         let claimed = false;
         let stage = "client_address";
+        const step = async (name, operation) => {
+          stage = name;
+          const stageStartedAt = Date.now();
+          ibkrDiagnostic("broker_connect_stage_started", { stage });
+          const result = await operation();
+          ibkrDiagnostic("broker_connect_stage_completed", {
+            stage,
+            durationMs: Date.now() - stageStartedAt,
+          });
+          return result;
+        };
         try {
-          const ip = await resolveBrokerIp(peer);
+          const ip = await step("client_address", () => resolveBrokerIp(peer));
+          ibkrDiagnostic("broker_sso_binding", {
+            address: diagnosticAddress(ip),
+            matchesIncomingAddress: ip === peer,
+          });
           await assertActive(user);
-          stage = "sso";
-          await sessions.claimBrokerage?.(link.tradingKey, instanceId);
+          await step("ownership_claim", () =>
+            sessions.claimBrokerage?.(link.tradingKey, instanceId),
+          );
           claimed = true;
-          await client.createSsoSession(link.ibkrUsername, ip);
+          await step("sso", () =>
+            client.createSsoSession(link.ibkrUsername, ip),
+          );
           ssoCreated = true;
           await assertActive(user);
-          stage = "initialize";
-          await client.initializeBrokerageSession();
-          stage = "status";
-          const status = await client.tickle();
+          await step("initialize", () => client.initializeBrokerageSession());
+          const status = await step("status", () => client.tickle());
+          ibkrDiagnostic("broker_readiness", {
+            authenticated: status?.authenticated === true,
+            connected: status?.connected === true,
+            competing: status?.competing === true,
+            ...(typeof status?.established === "boolean"
+              ? { established: status.established }
+              : {}),
+          });
           if (!isBrokerageReady(status))
             throw failure(
               409,
               status.competing ? "BROKER_COMPETING" : "BROKER_RECONNECT",
             );
-          stage = "accounts";
+          const accounts = await step("accounts", () =>
+            client.getBrokerageAccounts(),
+          );
+          ibkrDiagnostic("broker_accounts_checked", {
+            accountCount: Array.isArray(accounts?.accounts)
+              ? accounts.accounts.length
+              : 0,
+            linkedAccountPresent:
+              Array.isArray(accounts?.accounts) &&
+              accounts.accounts.includes(link.accountId),
+          });
           const account = {
-            ...ownedAccount(
-              await client.getBrokerageAccounts(),
-              link.accountId,
-            ),
+            ...ownedAccount(accounts, link.accountId),
             username: link.ibkrUsername,
           };
           await assertActive(user);
           brokerages.set(link.subject, { sessionId, client, account, link });
+          ibkrDiagnostic("broker_connect_completed", {
+            reused: false,
+            durationMs: Date.now() - startedAt,
+          });
           return account;
         } catch (error) {
           log("broker_connect_failed", {
             stage,
             statusCode: error?.statusCode,
           });
+          ibkrDiagnostic("broker_connect_diagnostic_failed", {
+            stage,
+            durationMs: Date.now() - startedAt,
+            ssoCreated,
+            leaseClaimed: claimed,
+            ...diagnosticFailure(error),
+            ...(Object.hasOwn(messages, error?.code)
+              ? { code: error.code }
+              : {}),
+          });
           if (ssoCreated) await remoteLogout(client);
-          if (claimed)
-            await sessions.releaseBrokerage?.(link.tradingKey, instanceId);
+          if (claimed) {
+            await step("ownership_release", () =>
+              sessions.releaseBrokerage?.(link.tradingKey, instanceId),
+            );
+          }
           if (Object.hasOwn(messages, error?.code)) throw error;
           handleBrokerError(error, user);
         }
@@ -600,6 +686,39 @@ export function createTraderServer(
 
       const route = matchRoute(request, url.pathname);
       event = route?.key || route || "unknown";
+      if (diagnosticsEnabled) {
+        const diagnosticRequestId = response.getHeader("X-Trader-Request-Id");
+        const observed = [
+          "connect",
+          "sign_in",
+          "sign_out",
+          "GET /sso/status",
+        ].includes(event);
+        if (observed) {
+          const startedAt = Date.now();
+          ibkrDiagnostic("trader_request_started", { route: event });
+          // EventEmitter callbacks need an explicit context to retain correlation.
+          response.once("finish", () =>
+            withIbkrDiagnostics({ requestId: diagnosticRequestId }, () => {
+              ibkrDiagnostic("trader_request_completed", {
+                route: event,
+                statusCode: response.statusCode,
+                durationMs: Date.now() - startedAt,
+              });
+            }),
+          );
+          response.once("close", () => {
+            if (response.writableFinished) return;
+            withIbkrDiagnostics({ requestId: diagnosticRequestId }, () => {
+              ibkrDiagnostic("trader_request_closed", {
+                route: event,
+                durationMs: Date.now() - startedAt,
+                headersSent: response.headersSent,
+              });
+            });
+          });
+        }
+      }
       const signingOut = route === "sign_out";
       if (!signingOut)
         security.checkRate(request, { login: route === "request_code" });
@@ -739,6 +858,12 @@ export function createTraderServer(
           ? error.code
           : undefined;
       log("request_failed", { route: event, statusCode });
+      ibkrDiagnostic("trader_request_failed", {
+        route: event,
+        statusCode,
+        ...(code ? { code } : {}),
+        ...diagnosticFailure(error),
+      });
       if (!response.headersSent) {
         if (error?.closeConnection) response.setHeader("Connection", "close");
         if (Number.isSafeInteger(error?.retryAfter)) {
@@ -761,7 +886,15 @@ export function createTraderServer(
       headersTimeout: Math.min(10_000, config.security.requestTimeoutMs),
       maxHeaderSize: 8192,
     },
-    (request, response) => void handle(request, response),
+    (request, response) => {
+      if (!diagnosticsEnabled) {
+        void handle(request, response);
+        return;
+      }
+      const requestId = randomUUID();
+      response.setHeader("X-Trader-Request-Id", requestId);
+      void withIbkrDiagnostics({ requestId }, () => handle(request, response));
+    },
   );
   server.on("close", () => {
     clearInterval(timer);
