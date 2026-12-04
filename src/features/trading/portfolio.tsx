@@ -28,21 +28,25 @@ export function money(
 
 function Balance({ label, field }: { label: string; field?: Amount }) {
   return (
-    <View>
-      <KeyValue label={label} value={money(field?.value, field?.currency)} />
-      {field?.providerUpdatedAt && (
-        <Txt size={10}>
-          Hora IBKR ·{" "}
-          {new Date(field.providerUpdatedAt).toLocaleString("es-CR")}
-        </Txt>
-      )}
-    </View>
+    <KeyValue label={label} value={money(field?.value, field?.currency)} />
   );
 }
 
-export function BalanceSummary() {
+export function BalanceSummary({
+  showAdditionalBalances = true,
+}: {
+  showAdditionalBalances?: boolean;
+}) {
   const trading = useTrading();
   const { colors } = usePrototype();
+  const summary = trading.portfolio?.summary;
+  const providerUpdatedAt =
+    summary?.netLiquidation.providerUpdatedAt ??
+    summary?.availableFunds.providerUpdatedAt ??
+    (showAdditionalBalances
+      ? (summary?.buyingPower.providerUpdatedAt ??
+        summary?.totalCash.providerUpdatedAt)
+      : null);
   if (trading.status !== "connected") return null;
   return (
     <Section style={{ padding: 16, gap: 8, marginBottom: 16 }}>
@@ -62,18 +66,21 @@ export function BalanceSummary() {
         label="Fondos disponibles"
         field={trading.portfolio?.summary?.availableFunds}
       />
-      <Balance
-        label="Poder de compra IBKR"
-        field={trading.portfolio?.summary?.buyingPower}
-      />
-      <Balance
-        label="Efectivo total en moneda base"
-        field={trading.portfolio?.summary?.totalCash}
-      />
-      {trading.portfolio && (
+      {showAdditionalBalances && (
+        <>
+          <Balance
+            label="Poder de compra IBKR"
+            field={trading.portfolio?.summary?.buyingPower}
+          />
+          <Balance
+            label="Efectivo total en moneda base"
+            field={trading.portfolio?.summary?.totalCash}
+          />
+        </>
+      )}
+      {providerUpdatedAt != null && (
         <Txt size={10} color={colors.secondary}>
-          Recibido ·{" "}
-          {new Date(trading.portfolio.receivedAt).toLocaleString("es-CR")}
+          Hora IBKR · {new Date(providerUpdatedAt).toLocaleString("es-CR")}
         </Txt>
       )}
     </Section>

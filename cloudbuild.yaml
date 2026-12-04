@@ -32,6 +32,8 @@ steps:
       - --memory=1Gi
       - --no-cpu-throttling
       - --session-affinity
+      - --vpc-connector=agm-qa-connector
+      - --vpc-egress=all-traffic
       - --update-env-vars=^|^GCLOUD_PROJECT=${PROJECT_ID}|TRADER_STATE_STORE=postgres|TRADER_STATE_PROJECT_REF=xpjvzyflcwklabsppsrf|TRADER_STATE_DATABASE_SECRET_VERSION=projects/${PROJECT_ID}/secrets/WHITELABEL_TRADER_DB_URL/versions/latest|TRADER_DATABASE_SECRET_VERSION=projects/${PROJECT_ID}/secrets/SUPABASE_DB_URL/versions/latest|TRADER_AGM_MAIL_SECRET_VERSION=projects/${PROJECT_ID}/secrets/TRADER_AGM_MAIL_CREDENTIALS/versions/latest|IBKR_PRIVATE_KEY_SECRET_VERSION=projects/${PROJECT_ID}/secrets/IBKR_ACCOUNT_MANAGEMENT_PRIVATE_KEY/versions/latest|IBKR_BASE_URL=https://api.ibkr.com|IBKR_FD_MASTER_ACCOUNT=I6413690|IBKR_FD_CLIENT_ID=AGMTechnology-FD2|IBKR_FD_KEY_ID=prodfd|TRADER_INGRESS=cloud-run|TRADER_ALLOWED_ORIGINS=${_APP_ORIGINS}
       - --quiet
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim

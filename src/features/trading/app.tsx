@@ -578,7 +578,7 @@ function Home({
         </LinearGradient>
       </LinearGradient>
       <View style={{ paddingHorizontal: 16 }}>
-        <BalanceSummary />
+        <BalanceSummary showAdditionalBalances={false} />
         {trading.status === "connected" ? (
           <>
             <Label>MIS LISTAS</Label>
@@ -987,25 +987,6 @@ function More({ connect }: { connect: () => void }) {
     <View style={ui.page}>
       <Header title="Más" />
       <Section style={{ paddingHorizontal: 16, marginBottom: 20 }}>
-        <KeyValue label="Fuente de datos" value="IBKR Trading API" />
-        <KeyValue
-          label="Sesión en la app"
-          value={trading.signedIn ? "Activa" : "Cerrada"}
-        />
-        <KeyValue
-          label="Conexión IBKR"
-          value={
-            trading.status === "connected"
-              ? "Conectado"
-              : trading.status === "connecting"
-                ? "Conectando"
-                : trading.status === "expired"
-                  ? "Reconexión necesaria"
-                  : trading.status === "competing"
-                    ? "Otra sesión IBKR activa"
-                    : "Desconectado"
-          }
-        />
         {Boolean(trading.username) && (
           <KeyValue label="Usuario" value={trading.username} />
         )}
