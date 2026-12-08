@@ -36,6 +36,17 @@ export function traderFixture(options = {}) {
         fills: [],
         responses: [],
         positionCount: 1,
+        watchlists: [
+          {
+            id: "personal",
+            name: "Favoritos",
+            readOnly: false,
+            instruments: [
+              { C: "265598", ticker: "AAPL", name: "Apple", assetClass: "STK" },
+            ],
+          },
+        ],
+        systemWatchlists: [],
         ...options.state,
       },
     ]),
@@ -84,17 +95,18 @@ export function traderFixture(options = {}) {
       if (state.logoutFailure) throw new Error("fixture logout failure");
       return {};
     };
-    client.getMarketDataSnapshot = async () => {
-      calls.push([state.link.accountId, "snapshot"]);
-      return [
-        {
-          conid: 265598,
-          LAST_PRICE: "100",
-          MARKET_DATA_AVAILABILITY: "D",
-          _updated: 1795000000000,
-        },
-      ];
-    };
+    if (!options.realSnapshots)
+      client.getMarketDataSnapshot = async () => {
+        calls.push([state.link.accountId, "snapshot"]);
+        return [
+          {
+            conid: 265598,
+            LAST_PRICE: "100",
+            MARKET_DATA_AVAILABILITY: "D",
+            _updated: 1795000000000,
+          },
+        ];
+      };
     client.fetchTrading = async (url, init = {}) => {
       const parsed = new URL(url);
       const path = parsed.pathname.replace("/v1/api", "");
@@ -105,6 +117,23 @@ export function traderFixture(options = {}) {
         return Response.json(
           { error: "private provider detail" },
           { status: state.failStatus ?? 502 },
+        );
+      if (path === "/iserver/marketdata/snapshot")
+        return Response.json(
+          parsed.searchParams
+            .get("conids")
+            .split(",")
+            .map((conid) =>
+              parsed.searchParams.has("fields")
+                ? { conid: Number(conid) }
+                : {
+                    conid: Number(conid),
+                    31: "100",
+                    55: "AAPL",
+                    6509: "D",
+                    _updated: 1795000000000,
+                  },
+            ),
         );
       if (path === "/portfolio/accounts")
         return Response.json([
@@ -262,16 +291,51 @@ export function traderFixture(options = {}) {
       }
       if (path === "/iserver/watchlists")
         return Response.json({
-          data: { user_lists: [{ id: "personal", name: "Favoritos" }] },
+          data: {
+            user_lists: state.watchlists.map(({ id, name, readOnly }) => ({
+              id,
+              name,
+              read_only: readOnly,
+            })),
+            system_lists: state.systemWatchlists.map(({ id, name }) => ({
+              id,
+              name,
+            })),
+          },
         });
-      if (path === "/iserver/watchlist")
-        return Response.json({
-          id: "personal",
-          name: "Favoritos",
-          instruments: [
-            { C: "265598", ticker: "AAPL", name: "Apple", assetClass: "STK" },
-          ],
-        });
+      if (path === "/iserver/watchlist") {
+        if (init.method === "POST") {
+          if (state.watchlistWriteStatus)
+            return Response.json(
+              { error: "private provider detail" },
+              { status: state.watchlistWriteStatus },
+            );
+          const list = state.watchlists.find((row) => row.id === body.id);
+          if (!list) return Response.json({}, { status: 404 });
+          if (!state.ignoreWatchlistWrite) {
+            list.name = body.name;
+            list.instruments = body.rows.map(
+              (row) =>
+                list.instruments.find(
+                  (old) => String(old.conid ?? old.C) === row.C,
+                ) ?? row,
+            );
+          }
+          if (state.watchlistTimeoutAfterWrite)
+            throw new Error("fixture timeout after write");
+          return Response.json({
+            id: body.id,
+            name: body.name,
+            instruments: [],
+          });
+        }
+        const id = parsed.searchParams.get("id");
+        await state.beforeWatchlistRead?.();
+        const list = [...state.watchlists, ...state.systemWatchlists].find(
+          (row) => row.id === id,
+        );
+        return list ? Response.json(list) : Response.json({}, { status: 404 });
+      }
       if (path === "/iserver/secdef/search")
         return Response.json([
           {

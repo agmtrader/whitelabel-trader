@@ -13,6 +13,23 @@ const client = () => {
   api.ssoToken = "fixture-token";
   return api;
 };
+test("watchlist writes send the SSO payload once without priming or retrying server failures", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ path: new URL(url).pathname, init });
+    return Response.json(
+      { error: "Please query /accounts first" },
+      { status: 500 },
+    );
+  });
+  const payload = { id: "123", name: "Personal", rows: [{ C: "8314" }] };
+  await assert.rejects(client().saveWatchlist(payload), { statusCode: 500 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/v1/api/iserver/watchlist");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer fixture-token");
+  assert.deepEqual(JSON.parse(calls[0].init.body), payload);
+});
 test("snapshots prime once per subscription and merge partial updates with source metadata", async (t) => {
   const calls = [],
     api = client();
@@ -65,10 +82,16 @@ test("invalid contracts do not reach IBKR", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () =>
     Response.json([]),
   );
-  await assert.rejects(
-    client().getMarketDataSnapshot("8314,not-a-conid"),
-    (error) => error.statusCode === 400,
-  );
+  for (const ids of [
+    "8314,not-a-conid",
+    "8314,-1",
+    "8314,0",
+    "8314,9007199254740993",
+  ])
+    await assert.rejects(
+      client().getMarketDataSnapshot(ids),
+      (error) => error.statusCode === 400,
+    );
   assert.equal(fetch.mock.callCount(), 0);
 });
 test("provider network failures are actionable without exposing credentials or retrying", async (t) => {

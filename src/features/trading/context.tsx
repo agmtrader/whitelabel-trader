@@ -8,8 +8,10 @@ import {
   type PropsWithChildren,
 } from "react";
 import { AppState } from "react-native";
+import { snapshotContractIds } from "@/lib/market-data";
 import {
   APIError,
+  addWatchlistInstrument,
   clearAppSession,
   connectBrokerage,
   fetchBrokerageStatus,
@@ -70,6 +72,8 @@ function useTradingState() {
   const connected = useRef(false);
   const connecting = useRef(false);
   const mounted = useRef(true);
+  const selectedWatchlist = useRef<string | null>(null);
+  const watchlistSelection = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -91,6 +95,8 @@ function useTradingState() {
     setInstruments([]);
     setWatchlists([]);
     setWatchlistId(null);
+    selectedWatchlist.current = null;
+    watchlistSelection.current++;
     setBusy(false);
     setQuoteError(null);
     setPortfolio(null);
@@ -221,18 +227,21 @@ function useTradingState() {
   }, []);
   const refreshQuotes = useCallback(
     async (ids?: string[]) => {
-      const targets = ids || snapshotIds.current;
+      const targets = snapshotContractIds(ids ?? snapshotIds.current);
       if (
         !connected.current ||
         quoteBusy.current ||
-        !targets.length ||
         confirmationPending.current
       )
         return;
+      if (!targets.length) {
+        setQuoteError(null);
+        return;
+      }
       quoteBusy.current = true;
       const run = generation.current;
       try {
-        const rows = await fetchMarketSnapshots(targets.slice(0, 100));
+        const rows = await fetchMarketSnapshots(targets);
         if (run !== generation.current || !mounted.current) return;
         setSnapshots((current) => ({
           ...current,
@@ -251,26 +260,74 @@ function useTradingState() {
   const selectWatchlist = useCallback(
     async (id: string) => {
       const run = generation.current;
+      const selection = ++watchlistSelection.current;
       setBusy(true);
       setError(null);
       try {
         const detail = await fetchWatchlistDetail(id);
-        if (run !== generation.current || !mounted.current) return;
+        if (
+          run !== generation.current ||
+          selection !== watchlistSelection.current ||
+          !mounted.current
+        )
+          return;
         setWatchlistId(id);
+        selectedWatchlist.current = id;
         setInstruments(detail.instruments);
         remember(detail.instruments);
-        snapshotIds.current = detail.instruments
-          .slice(0, 25)
-          .map((item) => item.conid);
+        snapshotIds.current = snapshotContractIds(
+          detail.instruments.map((item) => item.conid),
+        ).slice(0, 25);
         await refreshQuotes(snapshotIds.current);
       } catch (caught) {
-        if (run === generation.current && mounted.current)
+        if (
+          run === generation.current &&
+          selection === watchlistSelection.current &&
+          mounted.current
+        )
           setError(fail(caught));
       } finally {
-        if (run === generation.current && mounted.current) setBusy(false);
+        if (
+          run === generation.current &&
+          selection === watchlistSelection.current &&
+          mounted.current
+        )
+          setBusy(false);
       }
     },
     [fail, refreshQuotes, remember],
+  );
+  const addToWatchlist = useCallback(
+    async (id: string, conid: string) => {
+      const run = generation.current;
+      try {
+        const result = await addWatchlistInstrument(id, conid);
+        if (run !== generation.current || !mounted.current) return null;
+        // IBKR may return contract IDs before descriptive metadata is filled.
+        // Retain labels already loaded from search/contract details.
+        result.watchlist.instruments = result.watchlist.instruments.map(
+          (item) => ({
+            ...item,
+            symbol:
+              item.symbol === item.conid
+                ? (contracts[item.conid]?.symbol ?? item.symbol)
+                : item.symbol,
+            name:
+              item.name === item.conid
+                ? (contracts[item.conid]?.name ?? item.name)
+                : item.name,
+          }),
+        );
+        remember(result.watchlist.instruments);
+        if (selectedWatchlist.current === id)
+          setInstruments(result.watchlist.instruments);
+        return result;
+      } catch (caught) {
+        if (run === generation.current && mounted.current) fail(caught);
+        throw caught;
+      }
+    },
+    [contracts, fail, remember],
   );
   const connect = async (proof?: TraderLoginProof) => {
     if (connecting.current || (!signedIn && !proof)) return false;
@@ -295,7 +352,7 @@ function useTradingState() {
         const lists = await fetchWatchlists();
         if (run !== generation.current) return false;
         setWatchlists(lists);
-        const first = lists.find((item) => !item.readOnly) || lists[0];
+        const first = lists.find((item) => item.editable) || lists[0];
         if (first) await selectWatchlist(first.id);
       } catch (caught) {
         if (run === generation.current) setError(fail(caught));
@@ -334,7 +391,9 @@ function useTradingState() {
   const watch = useCallback(
     (items: TradingInstrument[]) => {
       remember(items);
-      snapshotIds.current = items.slice(0, 25).map((item) => item.conid);
+      snapshotIds.current = snapshotContractIds(
+        items.map((item) => item.conid),
+      );
       void refreshQuotes(snapshotIds.current);
     },
     [remember, refreshQuotes],
@@ -428,6 +487,7 @@ function useTradingState() {
     connect,
     disconnect,
     selectWatchlist,
+    addToWatchlist,
     handleApiError: fail,
     clearError: () => setError(null),
     remember,

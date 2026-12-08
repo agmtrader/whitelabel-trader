@@ -504,6 +504,12 @@ export class IBKRTradingAPI {
     );
   }
 
+  async saveWatchlist({ id, name, rows }) {
+    // Deliberately bypass requestIserverJson: writes must not be replayed by
+    // its session-priming retry path.
+    return this.brokerRequest("POST", "/iserver/watchlist", { id, name, rows });
+  }
+
   async getMarketDataSnapshot(conids) {
     const run = this.snapshotQueue.then(() =>
       this.readMarketDataSnapshot(conids),
@@ -513,6 +519,37 @@ export class IBKRTradingAPI {
   }
 
   async readMarketDataSnapshot(conids) {
+    const ids = [
+      ...new Set(
+        String(conids)
+          .split(",")
+          .map((id) => id.trim()),
+      ),
+    ];
+    if (
+      !ids.length ||
+      ids.length > 1000 ||
+      ids.some(
+        (id) => !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)),
+      )
+    ) {
+      throw Object.assign(
+        new Error("Snapshots require 1–1000 numeric contract IDs"),
+        { statusCode: 400 },
+      );
+    }
+    const rows = [];
+    for (let offset = 0; offset < ids.length; offset += 100)
+      rows.push(
+        ...(await this.readMarketDataSnapshotBatch(
+          ids.slice(offset, offset + 100),
+          ids,
+        )),
+      );
+    return rows;
+  }
+
+  async readMarketDataSnapshotBatch(ids, visibleIds) {
     this.resolveCredential();
     const desiredFields = [
       MarketDataField.SYMBOL,
@@ -558,26 +595,9 @@ export class IBKRTradingAPI {
 
     const headers = this.requireSsoHeaders();
 
-    const ids = [
-      ...new Set(
-        String(conids)
-          .split(",")
-          .map((id) => id.trim()),
-      ),
-    ];
-    if (
-      !ids.length ||
-      ids.length > 100 ||
-      ids.some((id) => !/^\d+$/.test(id))
-    ) {
-      throw Object.assign(
-        new Error("Snapshots require 1–100 numeric contract IDs"),
-        { statusCode: 400 },
-      );
-    }
     const url = `${this.baseUrl}/v1/api/iserver/marketdata/snapshot?conids=${ids.join(",")}`;
     for (const id of [...this.snapshotPrimedAt.keys()].filter(
-      (id) => !ids.includes(id),
+      (id) => !visibleIds.includes(id),
     )) {
       const response = await this.fetchTrading(
         `${this.baseUrl}/v1/api/iserver/marketdata/unsubscribe`,

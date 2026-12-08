@@ -24,6 +24,7 @@ import { createDatabaseState } from "./databaseState.mjs";
 import { createDatabaseLoginChallenges } from "./databaseLoginChallenges.mjs";
 import { createWebHandler } from "../scripts/web-server.mjs";
 import { readPortfolio, unavailable } from "./portfolio.mjs";
+import { addWatchlistInstrument, watchlistSummaries } from "./watchlists.mjs";
 import { createOrderWorkflow, exactBody } from "./orders.mjs";
 
 const prefix = "/accounts/ibkr";
@@ -66,6 +67,12 @@ const messages = {
     "IBKR no devolvió información completa. Volvé a actualizar.",
   ACCOUNT_MISMATCH: "IBKR no confirmó la cuenta vinculada.",
   RESOURCE_DENIED: "El recurso no está disponible para esta cuenta.",
+  WATCHLIST_READ_ONLY:
+    "Esta lista es de solo lectura. Elegí una lista personal editable.",
+  WATCHLIST_UNSUPPORTED:
+    "Esta lista contiene filas que la app todavía no puede editar.",
+  WATCHLIST_UPDATE_UNCONFIRMED:
+    "No se pudo confirmar el cambio en IBKR. Revisá la lista antes de intentar de nuevo.",
   400: "Solicitud inválida.",
   403: "Solicitud no autorizada.",
   404: "Recurso no encontrado.",
@@ -161,16 +168,6 @@ function orderSummary(order, accountId) {
   );
 }
 
-function watchlistRows(payload) {
-  if (Array.isArray(payload)) return payload;
-  const { user_lists: userLists, system_lists: systemLists } =
-    payload?.data ?? {};
-  return [
-    ...(Array.isArray(userLists) ? userLists : []),
-    ...(Array.isArray(systemLists) ? systemLists : []),
-  ];
-}
-
 export function createTraderServer(
   config,
   {
@@ -230,12 +227,7 @@ export function createTraderServer(
   const orders = createOrderWorkflow(sessions.orders, {
     now,
     writesEnabled: orderWritesEnabled,
-    async assertAuthorized(user, client) {
-      await assertActive(user);
-      await assertBrokerOwner(user);
-      if (brokerages.get(user.link.subject)?.client !== client)
-        throw failure(409, "BROKER_RECONNECT");
-    },
+    assertAuthorized: assertBrokerageActive,
   });
 
   function serialize(subject, operation, scope) {
@@ -531,6 +523,13 @@ export function createTraderServer(
     );
   }
 
+  async function assertBrokerageActive(user, client) {
+    await assertActive(user);
+    await assertBrokerOwner(user);
+    if (brokerages.get(user.link.subject)?.client !== client)
+      throw failure(409, "BROKER_RECONNECT");
+  }
+
   const brokerRoutes = new Map([
     [
       "GET /sso/accounts",
@@ -538,12 +537,15 @@ export function createTraderServer(
         ownedAccount(await client.getBrokerageAccounts(), accountId),
     ],
     ["GET /sso/status", (client) => client.tickle()],
-    ["GET /watchlists", (client) => client.getAllWatchlists()],
+    [
+      "GET /watchlists",
+      async (client) => watchlistSummaries(await client.getAllWatchlists()),
+    ],
     [
       "GET /watchlist",
       async (client, _accountId, query) => {
         const id = required(query.get("id"));
-        const lists = watchlistRows(await client.getAllWatchlists());
+        const lists = watchlistSummaries(await client.getAllWatchlists());
         if (
           !lists.some(
             (list) =>
@@ -555,6 +557,16 @@ export function createTraderServer(
           throw failure(403, "RESOURCE_DENIED");
         }
         return client.getWatchlistInformation(id);
+      },
+    ],
+    [
+      "POST /watchlist/instruments",
+      (client, _accountId, query, body, _conid, user) => {
+        if (query.size) throw failure(400);
+        requireKeys(body, ["watchlistId", "conid"]);
+        return addWatchlistInstrument(client, body, () =>
+          assertBrokerageActive(user, client),
+        );
       },
     ],
     [
@@ -840,6 +852,7 @@ export function createTraderServer(
           url.searchParams,
           body,
           route.conid,
+          user,
         ),
       );
       if (route.key === "GET /sso/status" && !isBrokerageReady(result)) {
@@ -857,7 +870,13 @@ export function createTraderServer(
         typeof error?.code === "string" && Object.hasOwn(messages, error.code)
           ? error.code
           : undefined;
-      log("request_failed", { route: event, statusCode });
+      log("request_failed", {
+        route: event,
+        statusCode,
+        ...(code === "WATCHLIST_UNSUPPORTED" && error.watchlistRowShape
+          ? { watchlistRowShape: error.watchlistRowShape }
+          : {}),
+      });
       ibkrDiagnostic("trader_request_failed", {
         route: event,
         statusCode,

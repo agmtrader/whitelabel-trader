@@ -10,6 +10,22 @@ export function text(value: unknown) {
       ? String(value)
       : undefined;
 }
+export function normalizeContractId(value: unknown): string | undefined {
+  const id = text(value);
+  return id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))
+    ? id
+    : undefined;
+}
+export function snapshotContractIds(values: readonly unknown[]): string[] {
+  return [
+    ...new Set(
+      values.flatMap((value) => {
+        const id = normalizeContractId(value);
+        return id ? [id] : [];
+      }),
+    ),
+  ];
+}
 export function numeric(value: unknown): number | undefined {
   if (typeof value === "number")
     return Number.isFinite(value) ? value : undefined;
@@ -25,8 +41,8 @@ export function numeric(value: unknown): number | undefined {
 }
 export function normalizeMarketSnapshot(value: unknown) {
   const raw = record(value),
-    conid = text(raw.conid ?? raw.conidEx)?.split("@")[0];
-  if (!conid || !/^\d+$/.test(conid)) return null;
+    conid = normalizeContractId(text(raw.conid ?? raw.conidEx)?.split("@")[0]);
+  if (!conid) return null;
   const field = (name: string, tag: string, alias?: string) =>
     raw[name] ?? raw[tag] ?? (alias ? raw[alias] : undefined);
   return {

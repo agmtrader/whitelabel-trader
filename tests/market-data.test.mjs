@@ -9,6 +9,7 @@ import {
 } from "../src/lib/market-data.ts";
 import {
   APIError,
+  addWatchlistInstrument,
   clearAppSession,
   connectBrokerage,
   fetchBrokerageAccounts,
@@ -98,6 +99,63 @@ test("documented nested watchlist response exposes both user and system lists", 
     ["u", "s"],
   );
 });
+
+test("startup watchlist headers and invalid IDs cannot poison the price batch", async (t) => {
+  clearAppSession();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const request = new URL(url);
+    requests.push(request);
+    if (request.pathname.endsWith("/watchlist"))
+      return Response.json({
+        id: "personal",
+        name: "Personal",
+        instruments: [
+          { H: "Stocks" },
+          { C: "-1", H: "Stocks" },
+          { C: "0" },
+          { C: "not-a-contract" },
+          { C: "9007199254740993" },
+          { C: "8314", ticker: "IBM", name: "IBM" },
+          { C: "265598" },
+        ],
+      });
+    return Response.json([
+      { conid: 8314, 31: "210.20" },
+      { conid: 265598, 31: "187.50" },
+    ]);
+  });
+  const list = await fetchWatchlistDetail("personal");
+  assert.deepEqual(
+    list.instruments.map((item) => item.conid),
+    ["8314", "265598"],
+  );
+  const snapshots = await fetchMarketSnapshots(
+    list.instruments.map((item) => item.conid),
+  );
+  assert.equal(requests.at(-1).searchParams.get("conids"), "8314,265598");
+  assert.deepEqual(
+    snapshots.map((row) => row.lastPrice),
+    [210.2, 187.5],
+  );
+});
+
+test("snapshot polling removes invalid IDs and duplicates, and never requests an empty batch", async (t) => {
+  clearAppSession();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(new URL(url));
+    return Response.json([]);
+  });
+  assert.deepEqual(
+    await fetchMarketSnapshots(["-1", "0", "", "not-a-contract"]),
+    [],
+  );
+  assert.equal(requests.length, 0);
+  await fetchMarketSnapshots(["-1", "8314", "8314", "265598", "0"]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].searchParams.get("conids"), "8314,265598");
+});
 test("real client boundary sends the session header and normalizes IBKR watchlist/search shapes", async (t) => {
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -122,7 +180,21 @@ test("real client boundary sends the session header and normalizes IBKR watchlis
       };
     else if (path.endsWith("/watchlists"))
       payload = {
-        data: { user_lists: [{ id: "u", name: "Personal", read_only: false }] },
+        data: {
+          user_lists: [
+            {
+              id: "u",
+              name: "Personal",
+              read_only: false,
+              editable: true,
+            },
+          ],
+        },
+      };
+    else if (path.endsWith("/watchlist/instruments"))
+      payload = {
+        alreadyPresent: false,
+        watchlist: { id: "u", name: "Personal", instruments: [{ C: "8314" }] },
       };
     else if (path.endsWith("/watchlist"))
       payload = {
@@ -180,8 +252,20 @@ test("real client boundary sends the session header and normalizes IBKR watchlis
   assert.deepEqual(JSON.parse(seen[2].init.body), {});
   assert.equal(seen[2].init.headers["X-Trader-Session"], "fixture-session");
   assert.equal((await fetchBrokerageAccounts()).selectedAccount, "DUFIXTURE");
-  assert.equal((await fetchWatchlists())[0].name, "Personal");
+  const lists = await fetchWatchlists();
+  assert.equal(lists[0].name, "Personal");
+  assert.equal(lists[0].editable, true);
   assert.equal((await fetchWatchlistDetail("u")).instruments[0].conid, "8314");
+  const addition = await addWatchlistInstrument("u", "8314");
+  assert.equal(addition.alreadyPresent, false);
+  assert.equal(addition.watchlist.instruments[0].conid, "8314");
+  const write = seen.find((row) => row.url.endsWith("/watchlist/instruments"));
+  assert.equal(write.init.method, "POST");
+  assert.equal(write.init.headers["X-Trader-Session"], "fixture-session");
+  assert.deepEqual(JSON.parse(write.init.body), {
+    watchlistId: "u",
+    conid: "8314",
+  });
   const rows = await searchSecurities("International", "STK", true);
   assert.equal(rows[0].secType, "STK");
   assert.equal(rows[0].companyName, "INTL BUSINESS MACHINES");
@@ -206,6 +290,42 @@ test("upstream request failures remain explicit and never return fixture quotes"
       error instanceof APIError &&
       error.statusCode === 403 &&
       error.message.includes("Missing market data permission"),
+  );
+});
+
+test("a successful HTTP response cannot report an asset as added when its destination list omits it", async (t) => {
+  clearAppSession();
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      alreadyPresent: false,
+      watchlist: {
+        id: "personal",
+        name: "Favoritos",
+        instruments: [{ C: "265598" }],
+      },
+    }),
+  );
+  await assert.rejects(addWatchlistInstrument("personal", "8314"), {
+    code: "WATCHLIST_UPDATE_UNCONFIRMED",
+  });
+});
+
+test("the confirmed asset is first in the app even when an older backend returns it at the end", async (t) => {
+  clearAppSession();
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      alreadyPresent: false,
+      watchlist: {
+        id: "personal",
+        name: "Favoritos",
+        instruments: [{ C: "265598" }, { C: "8314" }],
+      },
+    }),
+  );
+  const result = await addWatchlistInstrument("personal", "8314");
+  assert.deepEqual(
+    result.watchlist.instruments.map((item) => item.conid),
+    ["8314", "265598"],
   );
 });
 

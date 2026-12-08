@@ -1,6 +1,8 @@
 import {
   normalizeMarketHistory,
   normalizeMarketSnapshot,
+  normalizeContractId,
+  snapshotContractIds,
   watchlistRows,
 } from "./market-data.ts";
 import type {
@@ -32,6 +34,7 @@ export type WatchlistSummary = {
   name: string;
   type?: string;
   readOnly?: boolean;
+  editable: boolean;
   raw: Record<string, unknown>;
 };
 
@@ -229,6 +232,7 @@ function normalizeWatchlistSummary(rawValue: unknown): WatchlistSummary | null {
     id,
     name,
     type: parseString(raw.type),
+    editable: raw.editable === true,
     readOnly:
       typeof (raw.readOnly ?? raw.read_only) === "boolean"
         ? ((raw.readOnly ?? raw.read_only) as boolean)
@@ -241,15 +245,17 @@ function normalizeWatchlistInstrument(
   rawValue: unknown,
 ): WatchlistInstrument | null {
   const raw = asRecord(rawValue);
-  const conid = parseString(
+  const conid = normalizeContractId(
     raw.conid ?? raw.C ?? raw.contractId ?? raw["contract_id"],
   );
-  const symbol = parseString(
-    raw.symbol ?? raw.ticker ?? raw.fullName ?? raw.displaySymbol,
-  );
-  const name = parseString(
-    raw.name ?? raw.description ?? raw.companyName ?? raw.company_name,
-  );
+  const symbol =
+    parseString(
+      raw.symbol ?? raw.ticker ?? raw.fullName ?? raw.displaySymbol,
+    ) || conid;
+  const name =
+    parseString(
+      raw.name ?? raw.description ?? raw.companyName ?? raw.company_name,
+    ) || symbol;
 
   if (!conid || !symbol || !name) {
     return null;
@@ -387,14 +393,10 @@ export async function fetchWatchlists() {
     .filter((entry): entry is WatchlistSummary => entry !== null);
 }
 
-export async function fetchWatchlistDetail(id: string) {
-  const payload = await authorizedRequest<unknown>(
-    `/accounts/ibkr/watchlist?id=${encodeURIComponent(id)}`,
-    {
-      method: "GET",
-    },
-  );
-
+function normalizeWatchlistDetail(
+  payload: unknown,
+  id: string,
+): WatchlistDetail {
   const raw = asRecord(payload);
   return {
     id: parseString(raw.id ?? raw.watchlistId) || id,
@@ -403,16 +405,57 @@ export async function fetchWatchlistDetail(id: string) {
       .map(normalizeWatchlistInstrument)
       .filter((entry): entry is WatchlistInstrument => entry !== null),
     raw,
-  } as WatchlistDetail;
+  };
+}
+
+export async function fetchWatchlistDetail(id: string) {
+  const payload = await authorizedRequest<unknown>(
+    `/accounts/ibkr/watchlist?id=${encodeURIComponent(id)}`,
+    {
+      method: "GET",
+    },
+  );
+
+  return normalizeWatchlistDetail(payload, id);
+}
+
+export async function addWatchlistInstrument(
+  watchlistId: string,
+  conid: string,
+) {
+  const result = await authorizedRequest<{
+    watchlist: unknown;
+    alreadyPresent: boolean;
+  }>("/accounts/ibkr/watchlist/instruments", {
+    method: "POST",
+    body: JSON.stringify({ watchlistId, conid }),
+  });
+  const watchlist = normalizeWatchlistDetail(result.watchlist, watchlistId);
+  const added = watchlist.instruments.find((item) => item.conid === conid);
+  if (watchlist.id !== watchlistId || !added)
+    throw new APIError(
+      "No se pudo confirmar el activo en la lista. Volvé a actualizar.",
+      502,
+      "WATCHLIST_UPDATE_UNCONFIRMED",
+    );
+  watchlist.instruments = [
+    added,
+    ...watchlist.instruments.filter((item) => item.conid !== conid),
+  ];
+  return {
+    watchlist,
+    alreadyPresent: result.alreadyPresent === true,
+  };
 }
 
 export async function fetchMarketSnapshots(conids: string[]) {
-  if (conids.length === 0) {
+  const ids = snapshotContractIds(conids);
+  if (ids.length === 0) {
     return [];
   }
 
   const payload = await authorizedRequest<unknown>(
-    `/accounts/ibkr/marketdata/snapshot?conids=${encodeURIComponent(conids.join(","))}`,
+    `/accounts/ibkr/marketdata/snapshot?conids=${encodeURIComponent(ids.join(","))}`,
     {
       method: "GET",
     },

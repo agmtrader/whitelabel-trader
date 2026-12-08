@@ -63,6 +63,7 @@ import {
 import { useTrading, type TradingInstrument } from "./context";
 import { BalanceSummary, PortfolioScreen } from "./portfolio";
 import { ActivityScreen, OrderButtons } from "./orders";
+import { AddToWatchlist } from "./watchlists";
 
 const price = (value?: number) =>
   value === undefined
@@ -498,6 +499,35 @@ function QuoteRow({
     </Button>
   );
 }
+function QuoteRows({
+  items,
+  open,
+}: {
+  items: TradingInstrument[];
+  open: (item: TradingInstrument) => void;
+}) {
+  const { status, watch } = useTrading();
+  const [visibleCount, setVisibleCount] = useState(25);
+  useEffect(() => {
+    if (status === "connected") watch(items.slice(0, visibleCount));
+  }, [items, visibleCount, status, watch]);
+  return (
+    <>
+      {items.slice(0, visibleCount).map((item) => (
+        <QuoteRow key={item.conid} item={item} open={open} />
+      ))}
+      {visibleCount < items.length && (
+        <PrimaryButton
+          title="Ver más"
+          secondary
+          onPress={() => {
+            setVisibleCount((current) => Math.min(current + 25, items.length));
+          }}
+        />
+      )}
+    </>
+  );
+}
 function Home({
   go,
   open,
@@ -509,10 +539,6 @@ function Home({
 }) {
   const { colors } = usePrototype(),
     trading = useTrading();
-  const { instruments, status, watch } = trading;
-  useEffect(() => {
-    if (status === "connected") watch(instruments);
-  }, [instruments, status, watch]);
   return (
     <>
       <LinearGradient
@@ -617,9 +643,11 @@ function Home({
                 desactualizados.
               </Txt>
             )}
-            {trading.instruments.slice(0, 25).map((item) => (
-              <QuoteRow key={item.conid} item={item} open={open} />
-            ))}
+            <QuoteRows
+              key={trading.watchlistId}
+              items={trading.instruments}
+              open={open}
+            />
             {!trading.busy && !trading.instruments.length && (
               <Section style={{ padding: 20 }}>
                 <Txt color={colors.secondary}>
@@ -657,10 +685,6 @@ function Market({
       active.current = false;
     };
   }, []);
-  const { instruments, status, watch } = trading;
-  useEffect(() => {
-    if (status === "connected") watch(results ?? instruments);
-  }, [instruments, results, status, watch]);
   const search = async () => {
     if (!query.trim() || loading || trading.status !== "connected") return;
     setLoading(true);
@@ -741,9 +765,11 @@ function Market({
             </Txt>
           )}
           <View style={{ marginTop: 16 }}>
-            {items.slice(0, 25).map((item) => (
-              <QuoteRow key={item.conid} item={item} open={open} />
-            ))}
+            <QuoteRows
+              key={results ? "search" : trading.watchlistId}
+              items={items}
+              open={open}
+            />
           </View>
           {!loading && !items.length && (
             <Txt
@@ -841,6 +867,7 @@ function InstrumentDetail({
             {signed(quote?.change)} ({signed(quote?.changePercent, true)})
           </Txt>
           <QuoteState quote={quote} />
+          <AddToWatchlist conid={conid} />
           {error && (
             <Txt size={12} color={colors.red}>
               {error}

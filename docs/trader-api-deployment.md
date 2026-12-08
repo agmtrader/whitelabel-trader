@@ -35,6 +35,9 @@ One warm instance, a service maximum of one, session affinity, and continuously 
 
 ## Acceptance
 
+Watchlist editing is always available for owned, editable personal IBKR lists;
+no environment switch is required. See [watchlist editing and verification](watchlists.md).
+
 ### Connection diagnostics
 
 Production automatically emits structured connection diagnostics with `diagnosticsVersion: 1`. Every attempt has a server-generated `requestId`, also returned in the `X-Trader-Request-Id` response header. Events include the serving revision/process, serialized connection wait, IP discovery/cache age, SSO binding, ownership-lease acquisition, OAuth/SSO requests, brokerage initialization, readiness flags, account-count/ownership checks and cleanup. Provider events record only fixed handshake endpoint paths, status, timings, authorization/cookie presence, response format, provider clock skew and a bounded error category. IP addresses use keyed per-process fingerprints; matching fingerprints can be compared only within the same running process. No credentials, usernames, account numbers, email addresses, codes, raw headers or provider response text are logged. No diagnostic provider retries or brokerage actions are added.
