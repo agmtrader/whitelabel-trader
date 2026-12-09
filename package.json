@@ -64,7 +64,7 @@
     "postinstall": "node scripts/patch-query-string.mjs"
   },
   "overrides": {
-    "node-forge": "1.4.3",
+    "node-forge": "1.4.4",
     "zod": "4.6.7",
     "xcode": {
       "uuid": "11.1.1"
@@ -78,7 +78,8 @@
     "minimatch@>=7.0.0 <11.0.1": "11.0.1"
   },
   "resolutions": {
-    "node-forge": "1.4.3",
+    "node-forge": "1.4.4",
+    "**/@expo/fingerprint/minimatch": "11.0.9",
     "zod": "4.6.7",
     "xcode/uuid": "11.1.1",
     "decode-uri-component": "0.5.1",
