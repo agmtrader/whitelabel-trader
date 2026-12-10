@@ -64,6 +64,7 @@
     "postinstall": "node scripts/patch-query-string.mjs"
   },
   "overrides": {
+    "css-what": "8.1.0",
     "node-forge": "1.4.4",
     "zod": "4.6.7",
     "xcode": {
@@ -75,7 +76,7 @@
     "metro": "0.84.5",
     "metro-config": "0.84.5",
     "glob": "14.0.2",
-    "minimatch@>=7.0.0 <11.0.1": "11.0.1"
+    "minimatch@>=7.0.0 <11.0.10": "11.0.10"
   },
   "resolutions": {
     "node-forge": "1.4.4",
@@ -85,7 +86,11 @@
     "decode-uri-component": "0.5.1",
     "metro": "0.84.5",
     "metro-config": "0.84.5",
-    "glob": "14.0.7"
+    "glob": "14.0.7",
+    "**/@expo/fingerprint/minimatch": "11.0.10",
+    "**/@typescript-eslint/typescript-estree/minimatch": "11.0.10",
+    "**/glob/minimatch": "11.0.10",
+    "**/css-select/css-what": "8.1.0"
   },
   "private": true,
   "engines": {
