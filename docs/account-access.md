@@ -2,6 +2,8 @@
 
 ## Existing customer login
 
+The app opens at `/login`. Signed-out visits to `/app/home` and the other trader pages redirect there before rendering the dashboard. The login displays the AGM application grid, then replaces the IBKR username input with the emailed six-digit code. Submitting the code displays **Conectando con Interactive Brokers** on the button; successful verification and brokerage connection open `/app/home`. Signing out returns to `/login`. A still-valid app identity can use the same page to reconnect to IBKR.
+
 The default account source is AGM's existing database. Entering an IBKR username resolves `account.ibkr_username` case-insensitively, using that row's `id` and `ibkr_account_number`. Every saved account uses this lookup regardless of account prefix or live/paper classification. Accounts become available as their records are saved, without a separate Trader enrollment or API restart. This refers to the customer's IBKR username on the account record. AGM staff identities in the separate `user` table serve a different application login.
 
 The code goes to the saved `application_json.customer.email`. When that is missing or is the temporary onboarding mailbox, the server uses the single distinct valid email among the account's linked contacts. Duplicate username records, missing email, or multiple holder emails without a registered customer mailbox require correction in the existing account records. The caller cannot choose a recipient. The response stays generic for unmatched usernames. A database outage returns an explicit availability error.

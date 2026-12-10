@@ -78,6 +78,7 @@ export function Button({
   label,
   style,
   disabled = false,
+  busy = false,
   selected,
   checked,
   role = "button",
@@ -86,6 +87,7 @@ export function Button({
   label?: string;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  busy?: boolean;
   selected?: boolean;
   checked?: boolean;
   role?: "button" | "tab" | "switch";
@@ -94,14 +96,15 @@ export function Button({
     <Pressable
       accessibilityRole={role}
       accessibilityLabel={label}
-      accessibilityState={{ disabled, selected, checked }}
+      accessibilityState={{ disabled, busy, selected, checked }}
+      aria-busy={busy}
       aria-selected={role === "tab" ? selected : undefined}
       aria-checked={role === "switch" ? checked : undefined}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
         style,
-        disabled && { opacity: 0.4 },
+        disabled && { opacity: busy ? 0.85 : 0.4 },
         pressed && { opacity: 0.8, transform: [{ scale: 0.96 }] },
       ]}
     >
@@ -113,11 +116,13 @@ export function PrimaryButton({
   title,
   onPress,
   disabled,
+  busy = false,
   secondary = false,
 }: {
   title: string;
   onPress: () => void;
   disabled?: boolean;
+  busy?: boolean;
   secondary?: boolean;
 }) {
   const { colors } = usePrototype();
@@ -126,12 +131,17 @@ export function PrimaryButton({
       label={title}
       onPress={onPress}
       disabled={disabled}
+      busy={busy}
       style={[
         ui.primary,
         { backgroundColor: secondary ? colors.elevated : colors.accent },
       ]}
     >
-      <Txt weight={700} color={secondary ? colors.text : "#fff"}>
+      <Txt
+        weight={700}
+        color={secondary ? colors.text : "#fff"}
+        style={{ textAlign: "center", paddingHorizontal: 12 }}
+      >
         {title}
       </Txt>
     </Button>

@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
-  Pressable,
   ScrollView,
   View,
   type DimensionValue,
@@ -14,6 +11,7 @@ import {
   SafeAreaView,
 } from "react-native-safe-area-context";
 import {
+  Redirect,
   useLocalSearchParams,
   usePathname,
   useRouter,
@@ -30,7 +28,6 @@ import {
   Search,
   Sun,
   Wallet,
-  X,
 } from "lucide-react-native";
 import {
   fetchContractInfo,
@@ -40,7 +37,6 @@ import {
   type MarketSnapshot,
 } from "@/lib/api";
 import { historyQueries, marketDelivery, text } from "@/lib/market-data";
-import { useEmailLogin } from "@/hooks/use-email-login";
 import { usePrototype } from "@/features/prototype/context";
 import {
   Brand,
@@ -48,7 +44,6 @@ import {
   Chart,
   Header,
   IconButton,
-  Input,
   KeyValue,
   Label,
   MenuRow,
@@ -78,8 +73,10 @@ const signed = (value?: number, percent = false) =>
     : `${value >= 0 ? "+" : ""}${price(value)}${percent ? "%" : ""}`;
 
 export default function TradingApp() {
+  const trading = useTrading();
   const pathname = usePathname(),
     params = useLocalSearchParams<{ conid?: string; symbol?: string }>();
+  if (!trading.signedIn) return <Redirect href="/login" />;
   return <TradingScreen key={`${pathname}-${params.conid || ""}`} />;
 }
 function TradingScreen() {
@@ -89,7 +86,7 @@ function TradingScreen() {
   const { colors, isDark } = usePrototype(),
     trading = useTrading(),
     insets = useSafeAreaInsets();
-  const [loginOpen, setLoginOpen] = useState(false);
+  const connect = () => router.push("/login");
   const parts = pathname.split("/").filter(Boolean),
     page = parts[1] || "home";
   const detail =
@@ -132,33 +129,27 @@ function TradingScreen() {
                 conid={params.conid || ""}
                 symbol={params.symbol || parts[2] || ""}
                 back={back}
-                connect={() => setLoginOpen(true)}
+                connect={connect}
               />
             ) : page === "home" ? (
               <Home
                 key={trading.sessionVersion}
                 go={go}
                 open={open}
-                connect={() => setLoginOpen(true)}
+                connect={connect}
               />
             ) : page === "market" ? (
               <Market
                 key={trading.sessionVersion}
                 open={open}
-                connect={() => setLoginOpen(true)}
+                connect={connect}
               />
             ) : page === "portfolio" ? (
-              <PortfolioScreen
-                key={trading.sessionVersion}
-                connect={() => setLoginOpen(true)}
-              />
+              <PortfolioScreen key={trading.sessionVersion} connect={connect} />
             ) : page === "activity" ? (
-              <ActivityScreen
-                key={trading.sessionVersion}
-                connect={() => setLoginOpen(true)}
-              />
+              <ActivityScreen key={trading.sessionVersion} connect={connect} />
             ) : (
-              <More connect={() => setLoginOpen(true)} />
+              <More connect={connect} />
             )}
             {trading.activity?.intents.some(
               (intent) =>
@@ -236,179 +227,9 @@ function TradingScreen() {
               </Button>
             ))}
           </View>
-          <ConnectionSheet open={loginOpen} close={() => setLoginOpen(false)} />
         </View>
       </View>
     </SafeAreaView>
-  );
-}
-function ConnectionSheet({
-  open,
-  close,
-}: {
-  open: boolean;
-  close: () => void;
-}) {
-  const { colors } = usePrototype(),
-    trading = useTrading(),
-    insets = useSafeAreaInsets();
-  const login = useEmailLogin();
-  const connecting = trading.status === "connecting";
-  const busy = connecting || login.sending;
-  const verifying = Boolean(login.challengeId);
-  const canSubmit =
-    trading.signedIn ||
-    (verifying ? login.canVerify : Boolean(login.username.trim()));
-  const error =
-    login.error || (trading.signedIn || verifying ? trading.error : null);
-  const dismiss = () => {
-    if (busy) return;
-    login.reset();
-    close();
-  };
-  const requestCode = () => {
-    trading.clearError();
-    return login.requestCode();
-  };
-  const submit = async () => {
-    if (busy || !canSubmit) return;
-    if (!trading.signedIn && !verifying) {
-      await requestCode();
-      return;
-    }
-    const proof = trading.signedIn
-      ? undefined
-      : { challengeId: login.challengeId, code: login.code };
-    login.setCode("");
-    if (await trading.connect(proof)) {
-      login.reset();
-      close();
-    }
-  };
-  return (
-    <Modal
-      visible={open}
-      transparent
-      animationType="none"
-      onRequestClose={dismiss}
-    >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "flex-end",
-          backgroundColor: "#00000066",
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Cerrar conexión"
-          onPress={dismiss}
-          style={{ position: "absolute", inset: 0 }}
-        />
-        <View
-          accessibilityViewIsModal
-          style={{
-            width: "100%",
-            maxWidth: 430,
-            padding: 24,
-            paddingBottom: Math.max(24, insets.bottom),
-            borderTopLeftRadius: 24,
-            borderTopRightRadius: 24,
-            backgroundColor: colors.bg,
-            gap: 16,
-          }}
-        >
-          <Header
-            title={
-              connecting
-                ? "Conectando IBKR"
-                : trading.signedIn
-                  ? "Reconectar IBKR"
-                  : "Iniciar sesión"
-            }
-            right={<IconButton icon={X} label="Cerrar" onPress={dismiss} />}
-          />
-          <Txt color={colors.secondary}>
-            {trading.signedIn
-              ? "Volvé a conectar tu cuenta vinculada de IBKR."
-              : verifying
-                ? "Si tu usuario está registrado, vas a recibir un código de 6 dígitos en el correo asociado."
-                : "Ingresá tu usuario IBKR. Te enviaremos un código al correo registrado en AGM."}
-          </Txt>
-          {!trading.signedIn &&
-            (verifying ? (
-              <Input
-                accessibilityLabel="Código de inicio de sesión"
-                placeholder="Código de 6 dígitos"
-                keyboardType="number-pad"
-                autoComplete="one-time-code"
-                maxLength={6}
-                value={login.code}
-                onChangeText={login.setCode}
-                editable={!busy}
-                onSubmitEditing={() => void submit()}
-              />
-            ) : (
-              <Input
-                accessibilityLabel="Usuario IBKR"
-                placeholder="Usuario IBKR"
-                autoComplete="username"
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={64}
-                value={login.username}
-                onChangeText={login.setUsername}
-                editable={!busy}
-                onSubmitEditing={() => void submit()}
-              />
-            ))}
-          {error && (
-            <Txt size={12} color={colors.red}>
-              {error}
-            </Txt>
-          )}
-          <PrimaryButton
-            title={
-              connecting
-                ? "Conectando…"
-                : trading.signedIn
-                  ? "Reconectar"
-                  : login.sending
-                    ? "Enviando…"
-                    : verifying
-                      ? "Verificar y conectar"
-                      : "Enviar código"
-            }
-            disabled={busy || !canSubmit}
-            onPress={() => void submit()}
-          />
-          {!trading.signedIn && verifying && (
-            <View style={[ui.row, { justifyContent: "space-between" }]}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={login.reset}
-              >
-                <Txt color={colors.primaryText}>Cambiar usuario</Txt>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => void requestCode()}
-              >
-                <Txt color={colors.primaryText}>Reenviar código</Txt>
-              </Pressable>
-            </View>
-          )}
-          <Txt size={11} color={colors.muted}>
-            Al conectar, IBKR puede cerrar otra sesión de corretaje activa con
-            tu usuario.
-          </Txt>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
   );
 }
 function ConnectionPrompt({ connect }: { connect: () => void }) {
